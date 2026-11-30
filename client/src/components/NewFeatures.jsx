@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { api } from '../api'
+import { copyText } from '../clipboard'
 import { Avatar } from './ui.jsx'
 import { IconArrowLeft, IconLink, IconPlus, IconPhoneGroup, IconMic, IconVideo, IconHeadphones } from './Icons.jsx'
 import {
@@ -37,7 +38,7 @@ export function JournalModal({ chat, onClose }) {
 
   const copyLink = (code) => {
     const url = `${window.location.origin}/#/join/${code}`
-    navigator.clipboard.writeText(url).catch(() => {})
+    copyText(url).catch(() => {})
   }
 
   const typeLabel = {

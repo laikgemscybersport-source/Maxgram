@@ -575,7 +575,7 @@ export function StoriesBar({ groups, meId, onOpen, onAdd }) {
   )
 }
 
-export function StoryViewer({ group, index, onClose, onNav, onDelete, canDelete }) {
+export function StoryViewer({ group, index, onClose, onNav, onDelete, canDelete, onOpenProfile }) {
   const [progress, setProgress] = useState(0)
   const [paused, setPaused] = useState(false)
   const story = group?.items?.[index]
@@ -611,8 +611,17 @@ export function StoryViewer({ group, index, onClose, onNav, onDelete, canDelete 
       </div>
 
       <div className="story-top">
-        <Avatar user={group.user} size="sm" ring={false} />
-        <div className="story-who">{group.user.name}</div>
+        {/* Аватар и имя — кнопка: из истории человек хочет попасть в его профиль,
+            а оттуда уже в личный чат. Шапка лежит выше зон переключения (z-index),
+            поэтому клик по ней не перематывает историю. */}
+        <button
+          className="story-author"
+          onClick={() => onOpenProfile?.(group.user)}
+          title={canDelete ? 'Ваш профиль' : 'Открыть профиль'}
+        >
+          <Avatar user={group.user} size="sm" ring={false} />
+          <span className="story-who">{group.user.name}</span>
+        </button>
         <div className="story-time">{listTime(story.created_at)}</div>
         {canDelete && <button className="icon-btn" onClick={() => { onDelete(story.id); onClose() }}><IconTrash width={18} height={18} /></button>}
         <button className="icon-btn" onClick={onClose}><IconClose width={20} height={20} /></button>
@@ -915,7 +924,7 @@ const PRESENCE_OPTIONS = [
   { k: 'invisible', label: 'Невидимка', hint: 'Никто не увидит ваш статус и время последнего входа', icon: <IconEyeOff width={20} height={20} /> },
 ]
 
-export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar, onCall, onVideo, onMessage, onFavorites, onManage, onLeave, onNet }) {
+export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar, onCall, onVideo, onMessage, onFavorites, onManage, onLeave, onNet, onAddFriend, onRemoveFriend }) {
   const [edit, setEdit] = useState(false)
   const [form, setForm] = useState({ name: peer?.name || '', prefix: peer?.prefix || '', username: peer?.username || '', bio: peer?.bio || '' })
   const [privacy, setPrivacy] = useState(peer?.privacy || 'visible')
@@ -1049,6 +1058,30 @@ export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar
                 {peer.bio && <div className="profile-row"><div><div className="value">{peer.bio}</div><div className="label">О себе</div></div></div>}
                 {peer.provider && peer.provider !== 'phone' && (
                   <div className="profile-row"><div><div className="value">{peer.provider}</div><div className="label">Вход через</div></div></div>
+                )}
+                {/* Друзья: сервер отдаёт is_friend / request_in / request_out,
+                    поэтому кнопка сразу показывает правильное состояние и не
+                    предлагает то, что уже сделано. */}
+                {onAddFriend && !peer.is_friend && !peer.request_out && !peer.request_in && (
+                  <button className="profile-friend" onClick={() => onAddFriend(peer)}>
+                    <IconUserPlus width={18} height={18} /> Добавить в друзья
+                  </button>
+                )}
+                {peer.request_out && (
+                  <div className="profile-friend note">Заявка в друзья отправлена</div>
+                )}
+                {peer.request_in && onAddFriend && (
+                  <button className="profile-friend accept" onClick={() => onAddFriend(peer)}>
+                    <IconCheckCircle width={18} height={18} /> Принять заявку
+                  </button>
+                )}
+                {peer.is_friend && (
+                  <div className="profile-friend note friend">
+                    <IconCheckCircle width={16} height={16} /> В друзьях
+                    {onRemoveFriend && (
+                      <button className="link-btn" onClick={() => onRemoveFriend(peer)}>Удалить</button>
+                    )}
+                  </div>
                 )}
                 <div className="profile-actions">
                   <button onClick={onMessage}><IconEdit width={18} height={18} /> Написать</button>

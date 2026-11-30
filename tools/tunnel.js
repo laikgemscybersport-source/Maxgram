@@ -10,6 +10,10 @@
  * Quick-tunnel у Cloudflare живёт недолго и рвётся. Поэтому здесь автопереподключение:
  * при смерти cloudflared или при недоступности URL скрипт поднимает новый туннель
  * и сам перезапускает сервер с новым PUBLIC_URL. Максимум попыток — RECONNECT_MAX.
+ *
+ * Протокол — http2 (не QUIC): QUIC ходит по UDP, а мобильные и провайдерские NAT
+ * его часто режут — туннель тогда «поднимается», но отдаёт 502. TCP/http2 работает
+ * везде. Переопределить: TUNNEL_PROTOCOL=quic.
  */
 const { spawn, execSync } = require('child_process')
 const path = require('path')
@@ -22,6 +26,10 @@ const CF = path.join(ROOT, 'bin', 'cloudflared.exe')
 const PORT = process.env.PORT || 3000
 const RECONNECT_MAX = Number(process.env.RECONNECT_MAX || 50)
 const PROBE_EVERY_MS = 20000
+const PROTOCOL = process.env.TUNNEL_PROTOCOL || 'http2'
+// Одиночная неудачная проба ничего не значит: Cloudflare раздаёт DNS и edge-узлы
+// с задержкой, а во время переподключения коннектора запросы коротко отдают 502/530.
+const PROBE_FAILS_MAX = Number(process.env.PROBE_FAILS_MAX || 3)
 
 if (!fs.existsSync(CF)) {
   console.error('cloudflared.exe не найден в bin\\ — запустите tunnel.cmd, он скачает его сам.')
@@ -48,6 +56,8 @@ let currentUrl = null
 let cf = null
 let probe = null
 let shuttingDown = false
+let probeFails = 0
+let suppressExitReconnect = false
 
 const killApp = () => { try { app && app.kill() } catch {} ; app = null }
 
@@ -91,11 +101,23 @@ const reconnect = (reason) => {
 function openTunnel() {
   if (shuttingDown) return
   currentUrl = null
+  probeFails = 0
   let reported = false
-  cf = spawn(CF, ['tunnel', '--url', 'http://localhost:' + PORT, '--no-autoupdate'], { cwd: ROOT })
+  cf = spawn(CF, ['tunnel', '--url', 'http://127.0.0.1:' + PORT, '--no-autoupdate', '--protocol', PROTOCOL], { cwd: ROOT })
 
   const feed = (chunk) => {
-    const m = String(chunk).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i)
+    const text = String(chunk)
+    // 429 — слишком много быстрых туннелей подряд: ждём дольше обычного.
+    if (/status 429|too many requests/i.test(text)) {
+      suppressExitReconnect = true
+      cf.kill()
+      attempts += 1
+      console.log('\n[' + attempts + '/' + RECONNECT_MAX + '] Cloudflare ограничил выдачу туннелей (429) — жду 60 секунд…')
+      if (attempts >= RECONNECT_MAX) return reconnect('лимит Cloudflare')
+      setTimeout(openTunnel, 60000)
+      return
+    }
+    const m = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i)
     if (!m || reported) return
     reported = true
     currentUrl = m[0]
@@ -106,12 +128,26 @@ function openTunnel() {
     startApp(currentUrl)
     probe = setInterval(async () => {
       const ok = await probeTunnel(currentUrl)
-      if (!ok) reconnect('туннель перестал отвечать')
+      if (ok) {
+        probeFails = 0
+        return
+      }
+      probeFails += 1
+      if (probeFails < PROBE_FAILS_MAX) return
+      reconnect('туннель перестал отвечать')
     }, PROBE_EVERY_MS)
   }
   cf.stdout.on('data', feed)
   cf.stderr.on('data', feed)
-  cf.on('exit', () => reconnect('cloudflared завершился'))
+  cf.on('exit', () => {
+    if (shuttingDown) return
+    // Свой kill после 429 — это не авария: переподключение уже запланировано.
+    if (suppressExitReconnect) {
+      suppressExitReconnect = false
+      return
+    }
+    reconnect('cloudflared завершился')
+  })
 }
 
 console.log('Поднимаю туннель на http://localhost:' + PORT + ' …')

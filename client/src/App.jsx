@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { api, getToken, setToken, connectSocket, mediaUrl, getServerBase, isNativeApp } from './api'
 import { compressImage } from './media'
+import { copyText } from './clipboard'
 import CallManager, { GroupCallManager } from './webrtc.js'
 import ServerSetup from './components/ServerSetup.jsx'
 import NetworkInfo from './components/NetworkInfo.jsx'
@@ -150,6 +151,10 @@ export default function App() {
   const [profileMe, setProfileMe] = useState(false)
   const [netOpen, setNetOpen] = useState(false)
   const [profilePeer, setProfilePeer] = useState(false)
+  // Профиль можно открыть не только из чата (лента историй, поиск, список друзей).
+  // Тогда показываем этого человека, а не собеседника активного диалога.
+  const [peerProfile, setPeerProfile] = useState(null)
+  const [friendRequests, setFriendRequests] = useState([])
   const [newChatOpen, setNewChatOpen] = useState(false)
   const [groupOpen, setGroupOpen] = useState(null)   // 'group' | 'channel'
   const [attachOpen, setAttachOpen] = useState(false)
@@ -369,17 +374,23 @@ export default function App() {
     [applyCall, reportCall]
   )
 
-  const startCall = (video) => {
+  const startCallWith = (peerUser, chatKey, video) => {
     const me = userRef.current
-    const chat = chatsRef.current.find((c) => c.key === activeRef.current)
-    const peer = chat && !chat.is_group && !chat.is_channel && !chat.is_self ? chat.user : null
     const cm = callRef.current
-    if (!me || !peer || !cm || callInfoRef.current) return
-    callChatRef.current = chat.key
+    if (!me || !peerUser || !cm || callInfoRef.current) return false
+    callChatRef.current = chatKey
     callStartedRef.current = 0
     facingRef.current = 'user'
-    applyCall({ incoming: false, video, state: 'ringing', peer, local: null, remote: null, micOn: true, camOn: true })
-    cm.start(peer, { video })
+    applyCall({ incoming: false, video, state: 'ringing', peer: peerUser, local: null, remote: null, micOn: true, camOn: true })
+    cm.start(peerUser, { video })
+    return true
+  }
+
+  const startCall = (video) => {
+    const chat = chatsRef.current.find((c) => c.key === activeRef.current)
+    const peer = chat && !chat.is_group && !chat.is_channel && !chat.is_self ? chat.user : null
+    if (!peer) return
+    startCallWith(peer, chat.key, video)
   }
 
   const acceptCall = async () => {
@@ -579,6 +590,15 @@ export default function App() {
     }
   }, [])
 
+  const loadFriendRequests = useCallback(async () => {
+    try {
+      const d = await api.incomingRequests()
+      setFriendRequests(d.requests || [])
+    } catch (e) {
+      console.error('friend requests', e)
+    }
+  }, [])
+
   const sendSocket = useCallback((payload) => {
     const ws = wsRef.current
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(payload))
@@ -690,11 +710,22 @@ export default function App() {
           handleGroupCallEvent(data)
           break
 
+        case 'friend_request':
+          loadFriendRequests()
+          toast(`Заявка в друзья от ${data.from?.name || 'пользователя'}`)
+          break
+
+        case 'friend_request_accepted':
+          loadFriendRequests()
+          loadChats(userRef.current.id)
+          toast(`${data.from?.name || 'Пользователь'} принял вашу заявку`)
+          break
+
         default:
           break
       }
     },
-    [loadChats, loadStories, sendSocket, handleSignal, handleGroupCallEvent]
+    [loadChats, loadStories, loadFriendRequests, sendSocket, handleSignal, handleGroupCallEvent]
   )
 
   const openSocket = useCallback(() => {
@@ -730,6 +761,7 @@ export default function App() {
         setChats(list)
         setDirectory(people)
         loadStories()
+        loadFriendRequests()
       } catch (e) {
         console.error('bootstrap', e)
       }
@@ -737,7 +769,7 @@ export default function App() {
       setBooting(false)
       consumeInviteRef.current?.()
     },
-    [openSocket, loadStories]
+    [openSocket, loadStories, loadFriendRequests]
   )
 
   useEffect(() => {
@@ -823,6 +855,60 @@ export default function App() {
     },
     [loadChats, sendSocket]
   )
+
+  /* Открыть профиль человека, с которым нет активного диалога: лента историй,
+     поиск, список друзей. Диалог создаётся по нажатию «Написать», как в Telegram. */
+  const openUserProfile = useCallback((u) => {
+    if (!u) return
+    setPeerProfile(u)
+    setProfilePeer(true)
+  }, [])
+
+  /* Найти или создать личный чат с человеком и перейти в него. */
+  const openDirectWith = useCallback(async (u) => {
+    const me = userRef.current
+    if (!me || !u) return
+    const key = 'p:' + [me.id, u.id].sort().join(',')
+    if (!chatsRef.current.some((c) => c.key === key)) {
+      try {
+        await api.createDirect(u.id)
+        await loadChats(me.id)
+      } catch (e) {
+        toast(e.message || 'Не удалось открыть диалог')
+        return
+      }
+    } else {
+      await loadChats(me.id)
+    }
+    setPeerProfile(null)
+    setProfilePeer(false)
+    selectChat(key)
+  }, [loadChats, selectChat, toast])
+
+  const addFriend = useCallback(async (u) => {
+    try {
+      if (u.request_in) await api.acceptFriendRequest(u.id)
+      else await api.sendFriendRequest(u.id)
+      toast(u.request_in ? 'Заявка принята' : 'Заявка в друзья отправлена')
+      // Сервер не рассылает снимки пользователей (is_friend зависит от зрителя),
+      // поэтому обновляем справочник сами.
+      const people = await api.getUsers()
+      setDirectory(people)
+      loadFriendRequests()
+    } catch (e) {
+      toast(e.message || 'Не удалось отправить заявку')
+    }
+  }, [loadFriendRequests, toast])
+
+  const removeFriend = useCallback(async (u) => {
+    try {
+      await api.removeFriend(u.id)
+      toast('Удалён из друзей')
+      setDirectory(await api.getUsers())
+    } catch (e) {
+      toast(e.message || 'Не удалось удалить')
+    }
+  }, [toast])
 
   // Принять приглашение по ссылке можно только после входа в аккаунт, поэтому
   // объявляем после selectChat и пробрасываем через ref в afterAuth.
@@ -1001,10 +1087,8 @@ export default function App() {
         } catch (e) { toast(e.message) }
         break
       case 'copy':
-        try {
-          await navigator.clipboard.writeText(msg.content)
-          toast('Текст скопирован')
-        } catch { toast('Браузер запретил доступ к буферу обмена') }
+        if (await copyText(msg.content)) toast('Текст скопирован')
+        else toast('Браузер запретил доступ к буферу обмена')
         break
       case 'forward':
         setForward([msg])
@@ -1574,20 +1658,45 @@ export default function App() {
 
       {netOpen && <NetworkInfo onClose={() => setNetOpen(false)} />}
 
-      {profilePeer && peer && (
-        <ProfilePanel
-          peer={peer}
-          statusText={statusText}
-          onClose={() => setProfilePeer(false)}
-          onCall={() => { setProfilePeer(false); startCall(false) }}
-          onVideo={() => { setProfilePeer(false); startCall(true) }}
-          onMessage={() => setProfilePeer(false)}
-          onManage={(isGroup || isChannel) && activeChat?.is_admin
-            ? () => { setProfilePeer(false); setCommunityOpen(true) } : undefined}
-          onLeave={(isGroup || isChannel) && !activeChat?.is_owner && activeChat?.subscribed !== false
-            ? () => { setProfilePeer(false); setConfirmLeave(true) } : undefined}
-        />
-      )}
+      {profilePeer && (peerProfile || peer) && (() => {
+        // Профиль из ленты/поиска/друзей важнее собеседника открытого чата:
+        // пользователь кликнул по конкретному человеку, его и показываем.
+        const shown = peerProfile || peer
+        const standalone = !!peerProfile
+        const plain = !shown.is_group && !shown.is_channel && !shown.is_self
+        const callWith = async (video) => {
+          setProfilePeer(false)
+          if (!standalone) { startCall(video); return }
+          // Звонить можно только в личном диалоге — создаём его, если его ещё нет.
+          const me = userRef.current
+          const key = 'p:' + [me.id, shown.id].sort().join(',')
+          if (!chatsRef.current.some((c) => c.key === key)) {
+            try {
+              await api.createDirect(shown.id)
+              await loadChats(me.id)
+            } catch (e) { toast(e.message || 'Не удалось открыть диалог'); return }
+          }
+          startCallWith(shown, key, video)
+        }
+        return (
+          <ProfilePanel
+            peer={shown}
+            statusText={standalone
+              ? (shown.presence || (shown.online ? 'в сети' : 'не в сети'))
+              : statusText}
+            onClose={() => { setProfilePeer(false); setPeerProfile(null) }}
+            onCall={() => callWith(false)}
+            onVideo={() => callWith(true)}
+            onMessage={() => (standalone ? openDirectWith(shown) : setProfilePeer(false))}
+            onAddFriend={standalone && plain ? addFriend : undefined}
+            onRemoveFriend={standalone && plain && shown.is_friend ? removeFriend : undefined}
+            onManage={!standalone && (isGroup || isChannel) && activeChat?.is_admin
+              ? () => { setProfilePeer(false); setCommunityOpen(true) } : undefined}
+            onLeave={!standalone && (isGroup || isChannel) && !activeChat?.is_owner && activeChat?.subscribed !== false
+              ? () => { setProfilePeer(false); setConfirmLeave(true) } : undefined}
+          />
+        )
+      })()}
 
       {confirmLeave && (
         <ConfirmModal
@@ -1645,6 +1754,7 @@ export default function App() {
           canDelete={storyView.group.user.id === user.id}
           onNav={navStory}
           onClose={() => setStoryView(null)}
+          onOpenProfile={(u) => { setStoryView(null); openUserProfile(u) }}
           onDelete={(id) => {
             api.deleteStory(id).then(loadStories).catch(() => {})
           }}

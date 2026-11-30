@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
+import { copyText } from '../clipboard'
 import { IconGlobe, IconClose, IconCopy, IconCheck, IconVideo, IconLock } from './Icons.jsx'
 
 /*
@@ -28,11 +29,10 @@ export default function NetworkInfo({ onClose }) {
   }, [])
 
   const copy = async (url) => {
-    try {
-      await navigator.clipboard.writeText(url)
+    if (await copyText(url)) {
       setCopied(url)
       setTimeout(() => setCopied(''), 1500)
-    } catch {
+    } else {
       setErr('Буфер обмена недоступен — скопируйте адрес вручную')
     }
   }

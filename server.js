@@ -55,6 +55,8 @@ const sockets = new Map();    // userId -> Set<ws>
 const sessions = new Map();   // token -> userId
 const otpCodes = new Map();   // phone -> { code, expires, attempts }
 const oauthStates = new Map();
+const friends = {};           // userId -> [friendId] (двусторонне: у обоих есть запись)
+const friendRequests = {};    // 'from:to' -> { from, to, at } — входящая заявка
 
 const STORY_TTL = 24 * 3600 * 1000;
 
@@ -205,6 +207,7 @@ function persist() {
     version: 1,
     saved_at: new Date().toISOString(),
     users, groups, channels, chats, pins, chatSettings, stories, invites, chatEvents,
+    friends, friendRequests,
     sessions: Array.from(sessions.entries()),
   };
   const tmp = DATA_FILE + '.tmp';
@@ -229,6 +232,8 @@ if (DATA_FILE && fs.existsSync(DATA_FILE)) {
     replaceAll(stories, saved.stories);
     replaceAll(invites, saved.invites);
     replaceAll(chatEvents, saved.chatEvents);
+    replaceAll(friends, saved.friends);
+    replaceAll(friendRequests, saved.friendRequests);
     sessions.clear();
     for (const [token, uid] of saved.sessions || []) sessions.set(token, uid);
     // просроченные истории убираем сразу, иначе они остались бы «навсегда»
@@ -391,6 +396,12 @@ function publicUser(u, meId) {
     last_seen: presence.exact,
     dnd: !!u.dnd,
     privacy: u.privacy,
+    // Кнопка «Добавить в друзья» зависит от этого флага: без него интерфейс не
+    // знает, показывать ли «+ в друзья» или уже «в друзьях».
+    is_friend: !!meId && u.id !== meId && (friends[meId] || []).includes(u.id),
+    // Заявки ищутся по двум конкретным ключам — O(1), без обхода всего реестра.
+    request_in: !!meId && u.id !== meId && !!friendRequests[u.id + ':' + meId],
+    request_out: !!meId && u.id !== meId && !!friendRequests[meId + ':' + u.id],
   };
 }
 
@@ -2044,7 +2055,98 @@ app.post('/api/direct', auth, (req, res) => {
   res.json({ chat_key: key, chat: chatSummary(key, req.userId) });
 });
 
-/* ---------- Поиск и каталог публичного ---------- */
+/* ==================== ДРУЗЬЯ ==================== */
+
+// Получить друзей текущего пользователя
+app.get('/api/friends', auth, (req, res) => {
+  const list = friends[req.userId] || [];
+  const friendsList = list.map((fid) => {
+    const u = users[fid];
+    if (!u) return null;
+    return publicUser(u, req.userId);
+  }).filter(Boolean);
+  res.json({ friends: friendsList });
+});
+
+// Отправить заявку в друзья
+app.post('/api/friends/request/send', auth, (req, res) => {
+  const toId = String(req.body.user_id || '');
+  if (!toId || toId === req.userId) return res.status(400).json({ error: 'Некорректный пользователь' });
+  const key = req.userId + ':' + toId;
+  if (friendRequests[key]) return res.status(409).json({ error: 'Заявка уже отправлена' });
+  // Проверим, не друзья ли уже
+  if ((friends[req.userId] || []).includes(toId)) return res.status(409).json({ error: 'Уже в друзьях' });
+  friendRequests[key] = { from: req.userId, to: toId, at: Date.now() };
+  persist();
+  broadcastTo([toId], { type: 'friend_request', from: req.userId });
+  res.json({ ok: true });
+});
+
+// Принять заявку в друзья
+app.post('/api/friends/request/accept', auth, (req, res) => {
+  const fromId = String(req.body.from_id || '');
+  const key = fromId + ':' + req.userId;
+  const reqData = friendRequests[key];
+  if (!reqData) return res.status(404).json({ error: 'Заявка не найдена' });
+  delete friendRequests[key];
+  // Добавляем друг к другу
+  if (!friends[fromId]) friends[fromId] = [];
+  if (!friends[req.userId]) friends[req.userId] = [];
+  if (!friends[fromId].includes(req.userId)) friends[fromId].push(req.userId);
+  if (!friends[req.userId].includes(fromId)) friends[req.userId].push(fromId);
+  persist();
+  broadcastTo([fromId], { type: 'friend_request_accepted', from: req.userId });
+  res.json({ ok: true });
+});
+
+// Отклонить заявку в друзья
+app.post('/api/friends/request/decline', auth, (req, res) => {
+  const fromId = String(req.body.from_id || '');
+  const key = fromId + ':' + req.userId;
+  delete friendRequests[key];
+  persist();
+  res.json({ ok: true });
+});
+
+// Удалить из друзей
+app.delete('/api/friends/:id', auth, (req, res) => {
+  const friendId = req.params.id;
+  if (!friendId) return res.status(400).json({ error: 'Не указан друг' });
+  if (friends[req.userId]) {
+    friends[req.userId] = friends[req.userId].filter((f) => f !== friendId);
+  }
+  if (friends[friendId]) {
+    friends[friendId] = friends[friendId].filter((f) => f !== req.userId);
+  }
+  persist();
+  res.json({ ok: true });
+});
+
+// Получить входящие заявки
+app.get('/api/friends/requests/incoming', auth, (req, res) => {
+  const requests = Object.values(friendRequests)
+    .filter((data) => data.to === req.userId)
+    .map((data) => {
+      const u = users[data.from];
+      return u ? { ...data, user: publicUser(u, req.userId) } : null;
+    })
+    .filter(Boolean);
+  res.json({ requests });
+});
+
+// Получить исходящие заявки
+app.get('/api/friends/requests/outgoing', auth, (req, res) => {
+  const requests = Object.values(friendRequests)
+    .filter((data) => data.from === req.userId)
+    .map((data) => {
+      const u = users[data.to];
+      return u ? { ...data, user: publicUser(u, req.userId) } : null;
+    })
+    .filter(Boolean);
+  res.json({ requests });
+});
+
+/* ---------- Поиск и каналы ==================== */
 
 app.get('/api/discover', auth, (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
@@ -2574,6 +2676,37 @@ const heartbeat = setInterval(() => {
 }, 25000);
 wss.on('close', () => clearInterval(heartbeat));
 if (httpsWss) httpsWss.on('close', () => clearInterval(heartbeat));
+
+/* ==================== ОШИБКИ ЗАГРУЗКИ ==================== */
+
+// multer бросает MulterError (размер, число файлов, поле), и без этого обработчика
+// Express отдаёт 500 с HTML-страницей стека — браузер показывает «Ошибка сервера»
+// вместо понятной причины. Клиент ждёт JSON, поэтому отвечаем 413/400 с текстом.
+app.use('/api', (err, req, res, next) => {
+  if (!err) return next();
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        error: `Файл больше ${config.upload.maxSizeMb} МБ. Видео сожмите или загрузите файлом.`,
+        code: err.code,
+        max_mb: config.upload.maxSizeMb,
+      });
+    }
+    if (err.code === 'LIMIT_FILE_COUNT') {
+      return res.status(400).json({ error: 'За один раз можно отправить не больше 10 файлов.', code: err.code });
+    }
+    if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+      return res.status(400).json({ error: 'Неожиданное поле файла: ' + err.field, code: err.code });
+    }
+    return res.status(400).json({ error: 'Не удалось загрузить файл: ' + err.message, code: err.code });
+  }
+  // Обрыв соединения во время загрузки (пользователь отменил, сеть пропала).
+  if (/aborted|ECONNRESET|ETIMEDOUT/i.test(err.message || '')) {
+    return res.status(499).json({ error: 'Загрузка прервана. Попробуйте снова.' });
+  }
+  console.error('Ошибка запроса ' + req.method + ' ' + req.originalUrl + ':', err.message);
+  return res.status(500).json({ error: err.message || 'Внутренняя ошибка сервера' });
+});
 
 /* ==================== SPA ==================== */
 

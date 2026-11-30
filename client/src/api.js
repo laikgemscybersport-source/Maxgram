@@ -202,6 +202,15 @@ export const api = {
     for (const f of files) fd.append('files', f);
     return request('/upload', { method: 'POST', body: fd });
   },
+
+  // ---------- Друзья ----------
+  getFriends: () => request('/friends'),
+  sendFriendRequest: (userId) => request('/friends/request/send', { method: 'POST', body: JSON.stringify({ user_id: userId }) }),
+  acceptFriendRequest: (fromId) => request('/friends/request/accept', { method: 'POST', body: JSON.stringify({ from_id: fromId }) }),
+  declineFriendRequest: (fromId) => request('/friends/request/decline', { method: 'POST', body: JSON.stringify({ from_id: fromId }) }),
+  removeFriend: (friendId) => request(`/friends/${friendId}`, { method: 'DELETE' }),
+  incomingRequests: () => request('/friends/requests/incoming'),
+  outgoingRequests: () => request('/friends/requests/outgoing'),
 };
 
 export function connectSocket(onEvent) {
