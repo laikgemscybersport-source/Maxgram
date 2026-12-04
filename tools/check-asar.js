@@ -1,10 +1,25 @@
-// Показывает содержимое asar-архива собранного приложения
+// Показывает содержимое asar-архива собранного приложения.
+//   node tools/check-asar.js               # desktop/
+//   node tools/check-asar.js desktop13     # любую другую папку сборки
+// Важно: ищем именно в корне архива — иначе endsWith('server.js') находит
+// node_modules/ws/lib/websocket-server.js и проверка врёт.
 const path = require('path')
-const asarPath = path.join(__dirname, '..', 'desktop', 'win-unpacked', 'resources', 'app.asar')
 const asar = require('@electron/asar')
-const list = asar.listPackage(asarPath)
-console.log('entries:', list.length)
-console.log('--- first 20 ---')
-list.slice(0, 20).forEach((e) => console.log(JSON.stringify(e)))
-console.log('--- grep main/server/config/html ---')
-list.filter((e) => /main\.js|server\.js|config\.js|index\.html/.test(e)).slice(0, 20).forEach((e) => console.log(JSON.stringify(e)))
+
+const which = process.argv[2] || 'desktop'
+const asarPath = path.join(__dirname, '..', which, 'win-unpacked', 'resources', 'app.asar')
+const list = asar.listPackage(asarPath).map((e) => e.replace(/\\/g, '/'))
+console.log(`${which}: записей ${list.length}`)
+
+const root = (name) => list.find((e) => e === '/' + name)
+const KEY = ['server.js', 'config.js', 'package.json', 'client/dist/index.html']
+for (const k of KEY) {
+  const found = root(k)
+  console.log((found ? '  есть   ' : '  НЕТ    ') + k)
+}
+
+const assets = list.filter((e) => /^\/client\/dist\/assets\/.+\.(js|css)$/.test(e))
+console.log('  бандл клиента:', assets.length ? assets.join(', ') : 'НЕ НАЙДЕН')
+
+const uploads = list.filter((e) => e.startsWith('/uploads/'))
+if (uploads.length) console.log('  вложений в asar:', uploads.length, '(должно быть 0 — uploads вне архива)')

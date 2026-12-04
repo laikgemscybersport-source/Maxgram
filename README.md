@@ -390,6 +390,144 @@ server {
 | **Загрузка файлов** | `uploads/` на ephemeral-filesystem хостинга очищается — подключите том-накопитель или S3 (место расширения — `storage` в `server.js`). |
 | **Безопасность** | HTTPS обязателен: токены лежат в `localStorage`, а WebRTC-микрофон/камера браузеры дают только на `https://` (кроме `localhost`). |
 
+## Подключение своего домена (maxgram.ru)
+
+По умолчанию сервер отдаёт `http://localhost:3000` и самоподписанный HTTPS на
+`https://<ип-локальной-сети>:3443` (см. `tools/cert.js`). Второго адреса хватает
+для камеры и звонков **дома**, но для внешнего домена он не годится: браузер и
+Median показывают предупреждение о сертификате, а `:3443` в адресе режут часть
+провайдеров и WebView. Нужен настоящий HTTPS — `https://maxgram.ru` без порта.
+
+Оба варианта ниже настраиваются одними и теми же переменными: `DOMAIN` (или
+`domain` в `secrets.js`) включает поиск боевого сертификата, после чего сервер
+сам поднимается на 443 и редиректит `http → https`.
+
+**Сначала — обязательная проверка, что домен вообще виден из интернета:**
+
+```bash
+node tools/domain-check.js        # NS, A-запись, доступность http/https, кто выдал сертификат
+node tools/tunnel.js check        # то же + состояние туннеля и локального сервера
+npm run doctor                    # сводка: ключи, SMS, OAuth, HTTPS и домен
+```
+
+Домен должен где-то жить в DNS: либо A-запись `maxgram.ru` и `www` на внешний IP
+вашей машины, либо NS делегированы Cloudflare. Пока в DNS пусто (статус NXDOMAIN
+или lame delegation), ни сертификат выпустить, ни туннель привязать не получится —
+это регистраторский/хостерский шаг, а не шаг сервера.
+
+### Вариант A — сертификат Let's Encrypt напрямую
+
+Подходит, когда у машины есть стабильный внешний IP и проброшены порты 80 и 443.
+
+```bash
+node tools/letsencrypt.js issue maxgram.ru      # выпустить (HTTP-01, порт 80)
+node tools/letsencrypt.js status                # срок действия и кто выдал
+node tools/letsencrypt.js renew --all           # продлить просроченное (<21 дня)
+```
+
+Скрипт — самодостаточный ACMEv2-клиент на чистом Node: не нужно ни certbot, ни
+win-acme. Ключ и цепочка кладутся в `certs/live/<домен>/` (раскладка certbot), и
+`server.js` подхватывает их при следующем запуске:
+
+```bash
+DOMAIN=maxgram.ru node server.js
+# HTTPS (боевой сертификат, certbot): https://maxgram.ru
+```
+
+Проверить путь можно и без домена: положите любые `fullchain.pem` + `privkey.pem`
+в `certs/live/<домен>/` — сервер подхватит их так же, как боевые (в `doctor` и
+`/api/netinfo` сертификат отобразится как `public`, а браузер всё равно покажет
+предупреждение, потому что выдан он не центром сертификации).
+
+Перед боевым выпуском полезно прогнать тестовый контур Let's Encrypt — он не
+тратит строгие лимиты (50 сертификатов на домен в неделю):
+
+```bash
+node tools/letsencrypt.js issue maxgram.ru --staging
+```
+
+Если 80-й порт уже занят работающим MAXgram (`PORT=80 node server.js`),
+используйте режим webroot — сервер сам раздаёт `/.well-known/acme-challenge/`:
+
+```bash
+node tools/letsencrypt.js issue maxgram.ru --webroot
+```
+
+Автопродление (проще всего доверить certbot, если он есть; иначе — задача Windows):
+
+```
+schtasks /create /f /tn "MAXgram cert renew" /sc weekly /d SUN /st 03:00 ^
+  /tr "cmd /c cd /d C:\path\to\messenger && node tools\letsencrypt.js renew --all >> certs\renew.log 2>&1"
+```
+
+### Вариант B — Cloudflare Tunnel
+
+Подходит, когда порты наружу не проброшены, IP динамический, а домен уже (или
+можно) подключить к Cloudflare. Сервер не слушает ничего снаружи: `cloudflared`
+сам выходит на edge Cloudflare, HTTPS терминируется там, до приложения идёт
+`http://127.0.0.1:3000`.
+
+Проще всего путь через дашборд (не требует прав на создание зоны и `login`):
+
+1. [one.dash.cloudflare.com](https://one.dash.cloudflare.com) → **Networks →
+   Tunnels → Create tunnel** → Cloudflared → скопируйте строку после `--token`.
+2. В **Public Hostname** добавьте `maxgram.ru` → `HTTP` → `localhost:3000`
+   (и отдельно `www.maxgram.ru`, если нужен).
+3. Сохраните токен и запустите:
+
+```bash
+node tools/tunnel.js token "eyJ..."     # токен ляжет в certs/cloudflare/token.txt (в .gitignore)
+node tools/tunnel.js run                # запуск; --port=3000 если сервер на другом порту
+node tools/tunnel.js status             # состояние туннеля + разрешение домена в DNS
+node tools/tunnel.js delete             # убрать локальные настройки
+```
+
+Либо полностью из консоли, если домен уже зона Cloudflare, а `cloudflared login`
+выполнен под аккаунтом с этой зоной:
+
+```bash
+node tools/tunnel.js setup maxgram      # создаст туннель + CNAME + ingress-конфиг
+node tools/tunnel.js run
+```
+
+Важно про текущий сертификат в `C:\Users\<вы>\.cloudflared\cert.pem`: он выдан
+для зоны `voyach.ru` и прав на `maxgram.ru` не даёт (`cloudflared tunnel route dns`
+вернёт ошибку). Либо заведите токен из дашборда (пункт 1 выше), либо добавьте
+`maxgram.ru` зоной в тот же аккаунт и подтвердите `cloudflared login` заново.
+
+Для проверки без домена есть временный адрес (меняется при каждом запуске, для
+Median не годится):
+
+```bash
+node tools/tunnel.js quick
+```
+
+Автозапуск туннеля:
+
+```
+schtasks /create /f /tn "MAXgram Tunnel" /sc onstart /ru SYSTEM ^
+  /tr "cmd /c cd /d C:\path\to\messenger && node tools\tunnel.js run >> certs\tunnel.log 2>&1"
+```
+
+### После появления HTTPS-адреса
+
+```bash
+PUBLIC_URL=https://maxgram.ru npm run doctor
+```
+
+1. **Google OAuth** — добавьте в консоли Google разрешённый redirect
+   `https://maxgram.ru/auth/google/callback` (существующий клиент типа *Desktop*
+   для браузера не подойдёт, нужен *Web application*).
+2. **`secrets.js`** — пропишите `public_url: 'https://maxgram.ru'` и
+   `domain: 'maxgram.ru'`, чтобы значения не зависели от переменных окружения.
+3. **APK/Median** — Website URL теперь без порта и без предупреждений о сертификате.
+4. **Вход по SMS** — на публичном домене демо-код на экране запрещён
+   (`config.publicSite`), нужен реальный SMS-шлюз: см. раздел про SMS выше.
+
+Переменные HTTPS целиком: `DOMAIN`, `TLS_PORT` (443), `TLS_CERT_FILE`,
+`TLS_KEY_FILE`, `HTTPS_REDIRECT`, `HTTPS_PORT` (3443, локальный),
+`HTTPS_CERT_DIR`, `ACME_WEBROOT`.
+
 ## APK через Median.co
 
 Median.co собирает APK/iOS-приложение из готового **публичного HTTPS-сайта** — своего сервера не требует, поэтому порядок такой: сначала сайт, потом APK. Своя сборка через Capacitor (`client/android`, `.github/workflows/build.yml`) тоже работает, но Median удобнее: пересборка приложения не нужна — обновляется только сайт.
@@ -488,6 +626,9 @@ messenger/
 ├── tools/               # вспомогательные скрипты проверки (не нужны для запуска)
 │   ├── doctor.js            # npm run doctor: какие ключи заданы, готов ли SMS-шлюз, его баланс
 │   ├── check-public.js      # npm run check:public: локальный и публичный режимы входа
+│   ├── domain-check.js      # домен из интернета: NS, A-запись, доступность, кто выдал сертификат
+│   ├── letsencrypt.js       # ACMEv2 (HTTP-01) на чистом Node: выпустить/продлить сертификат домена
+│   ├── tunnel.js            # Cloudflare Tunnel: свой https-адрес без открытых портов
 │   ├── check-asar-mobile.js # сверяет, что фичи попали в собранный app.asar
 │   ├── find-marker.js       # ищет произвольные строки в бандле внутри asar
 │   ├── cert.js              # самоподписанный сертификат для локального HTTPS (:3443)

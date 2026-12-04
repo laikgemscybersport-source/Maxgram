@@ -25,6 +25,41 @@ const HTTPS_PORT = Number(process.env.HTTPS_PORT || 3443);
 let httpsServer = null;
 let httpsCertInfo = null;
 
+/* Боевой сертификат домена (Let's Encrypt). Если он есть — HTTPS поднимается на
+   443 и в адресе не остаётся «:3443», а браузер не показывает «не защищено».
+   Самоподписанный сертификат при этом остаётся для локальной сети. */
+let publicTlsLoaded = false;
+
+// Let's Encrypt HTTP-01: проверяющий сервер скачивает токен по http без
+// авторизации. Раздаём до основной статики и SPA-роута, чтобы путь не перехватился.
+const ACME_DIR = config.https.acmeWebroot;
+try { fs.mkdirSync(ACME_DIR, { recursive: true }); } catch { /* папка может быть готова */ }
+app.get('/.well-known/acme-challenge/:token', (req, res) => {
+  const token = String(req.params.token || '').replace(/[^A-Za-z0-9_-]/g, '');
+  const file = path.join(ACME_DIR, token);
+  if (!token || !fs.existsSync(file)) return res.status(404).send('not found');
+  res.type('text/plain').send(fs.readFileSync(file, 'utf8'));
+});
+
+// Как только поднят боевой сертификат, http-версия больше не нужна: редиректим
+// всё, кроме ACME-проверок (иначе Let's Encrypt не сможет продлить сертификат).
+// Стоит до статики и API — иначе главный экран отдаётся по http без редиректа.
+app.use((req, res, next) => {
+  if (!publicTlsLoaded || !config.https.redirectHttp) return next();
+  if (req.path.startsWith('/.well-known/acme-challenge/')) return next();
+  const proto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  const secure = req.secure || proto === 'https';
+  if (secure) return next();
+  const raw = String(req.get('host') || '');
+  const host = raw.replace(/:\d+$/, '');
+  // Сертификат выдан только для домена: редирект с IP или localhost привёл бы
+  // к предупреждению браузера, поэтому такие обращения оставляем как есть.
+  const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':');
+  if (isIp || host === 'localhost') return next();
+  const port = config.https.publicPort;
+  return res.redirect(301, 'https://' + host + (port === 443 ? '' : ':' + port) + req.originalUrl);
+});
+
 // Сервер почти всегда стоит за прокси (Nginx, Render, Cloudflare-туннель, десктоп).
 // Без trust proxy req.ip отдаёт адрес прокси, а req.secure всегда false —
 // из-за этого OAuth-редирект и rate-limit по IP работают неверно.
@@ -1352,6 +1387,17 @@ app.get('/api/netinfo', auth, (req, res) => {
     lan_https: httpsPort ? lan.map((ip) => `https://${ip}:${httpsPort}`) : [],
     public_url: config.publicUrlExplicit ? config.publicUrl : null,
     secure_context: req.secure || String(req.get('x-forwarded-proto') || '').includes('https'),
+    // Экран «Сеть» показывает тип сертификата: с боевым адрес выглядит normal
+    // (https://домен без порта) и браузер не ругается, с самоподписанным нужно
+    // один раз принять предупреждение.
+    tls: httpsCertInfo ? {
+      kind: httpsCertInfo.public ? 'public' : 'self-signed',
+      domain: config.https.domain || null,
+      hosts: httpsCertInfo.hosts || [],
+      not_after: httpsCertInfo.notAfter ? httpsCertInfo.notAfter.toISOString() : null,
+      public_port: httpsCertInfo.public ? config.https.publicPort : null,
+    } : null,
+    domain: config.https.domain || null,
   });
 });
 
@@ -2708,6 +2754,40 @@ app.use('/api', (err, req, res, next) => {
   return res.status(500).json({ error: err.message || 'Внутренняя ошибка сервера' });
 });
 
+/* ==================== БОЕВОЙ СЕРТИФИКАТ ДОМЕНА ==================== */
+
+/* Ищет готовый сертификат домена: сначала явные пути из конфига, затем стандартные
+   раскладки certbot (certs/live/<домен>/) и win-acme (certs/<домен>.pem).
+   Возвращает { key, cert, source } или null — вызывающий тогда поднимает
+   самоподписанный сертификат для локальной сети. */
+function loadPublicTls() {
+  const domain = config.https.domain;
+  const candidates = [];
+  if (config.https.certFile && config.https.keyFile) {
+    candidates.push([config.https.certFile, config.https.keyFile, 'TLS_CERT_FILE/TLS_KEY_FILE']);
+  }
+  if (domain) {
+    const live = path.join(config.https.dir, 'live', domain);
+    candidates.push([path.join(live, 'fullchain.pem'), path.join(live, 'privkey.pem'), 'certbot']);
+    candidates.push([path.join(live, 'cert.pem'), path.join(live, 'privkey.pem'), 'certbot']);
+    candidates.push([path.join(config.https.dir, domain + '.pem'), path.join(config.https.dir, domain + '-key.pem'), 'win-acme']);
+  }
+  for (const [certPath, keyPath, source] of candidates) {
+    try {
+      const cert = fs.readFileSync(certPath, 'utf8');
+      const key = fs.readFileSync(keyPath, 'utf8');
+      const x = new crypto.X509Certificate(cert.includes('-----BEGIN') ? cert : Buffer.from(cert));
+      if (new Date(x.validTo).getTime() < Date.now()) {
+        console.log('  Сертификат ' + domain + ' просрочен (' + x.validTo + '), обновите его');
+        continue;
+      }
+      publicTlsLoaded = true;
+      return { key, cert, source, notAfter: new Date(x.validTo) };
+    } catch { /* этого варианта нет — пробуем следующий */ }
+  }
+  return null;
+}
+
 /* ==================== SPA ==================== */
 
 app.get(/^(?!\/api|\/ws|\/uploads|\/auth).*/, (_req, res) => {
@@ -2731,6 +2811,44 @@ server.listen(PORT, () => {
   // HTTPS вторым портом. Ошибку не валим: без него мессенджер работает, просто
   // камера на других устройствах будет недоступна — об этом скажет экран сети.
   if (!config.https.enabled) return;
+
+  // Боевой сертификат домена важнее самоподписанного: с ним адрес чистый
+  // (https://maxgram.ru без порта) и браузер не показывает предупреждение.
+  const publicTls = config.https.domain ? loadPublicTls() : null;
+  if (publicTls) {
+    try {
+      httpsServer = https.createServer({ key: publicTls.key, cert: publicTls.cert }, app);
+      httpsWss = new WebSocketServer({ server: httpsServer });
+      httpsWss.on('connection', handleSocket);
+      httpsWss.on('close', () => clearInterval(heartbeat));
+      httpsServer.on('error', (e) => {
+        console.log('  HTTPS на ' + config.https.publicPort + ' не поднялся: ' + e.message);
+        httpsServer = null;
+        publicTlsLoaded = false;
+        startLocalHttps();
+      });
+      httpsServer.listen(config.https.publicPort, () => {
+        const hp = httpsServer.address().port;
+        httpsCertInfo = { port: hp, hosts: [config.https.domain], created: false, notAfter: publicTls.notAfter, public: true };
+        console.log('  HTTPS (боевой сертификат, ' + publicTls.source + '): https://' +
+          config.https.domain + (hp === 443 ? '' : ':' + hp));
+        console.log('  Действует до ' + publicTls.notAfter.toLocaleDateString('ru-RU') + ' — браузер не ругается.');
+        if (hp === 443) console.log('  http-адрес теперь сам редиректится на https.\n');
+        else console.log('');
+      });
+      return;
+    } catch (e) {
+      console.log('  Боевой сертификат не подошёл: ' + e.message);
+      publicTlsLoaded = false;
+    }
+  }
+  startLocalHttps();
+});
+
+// Локальный HTTPS: самоподписанный сертификат на отдельном порту. Нужен, чтобы
+// камера и микрофон работали в домашней сети до появления боевого сертификата.
+function startLocalHttps() {
+  if (!config.https.enabled || httpsServer) return;
   try {
     const hosts = lanAddresses();
     const { key, cert, created, notAfter } = ensureCert(config.https.dir, { hosts });
@@ -2754,7 +2872,7 @@ server.listen(PORT, () => {
   } catch (e) {
     console.log('  HTTPS не поднялся: ' + e.message + '\n');
   }
-});
+}
 
 // Для десктоп-обёртки (electron/main.js), которая подключает сервер как модуль
 module.exports = { app, server };

@@ -17,6 +17,8 @@ secrets*.local.js
 data-test.json
 data-test.json\ 
 data-ui-check.json
+# Локальная база переписки (DATA_FILE): не должна попадать в репозиторий
+data.json
 *.tmp
 tools/tmp-*
 
@@ -46,4 +48,5 @@ desktop9/
 desktop10/
 desktop11/
 desktop12/
+desktop13/
 certs/

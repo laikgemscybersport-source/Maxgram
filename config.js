@@ -47,6 +47,11 @@ const pick = (envName, fileValue, fallback = '') => {
 const s = secrets.sms || {};
 const so = secrets.oauth || {};
 
+// Папка данных: на хостинге и в десктопе uploads задают абсолютным путём, и
+// сертификаты тогда должны лежать рядом, а не в проекте (там может быть read-only).
+const DATA_PARENT = process.env.UPLOAD_DIR ? require('path').dirname(process.env.UPLOAD_DIR) : __dirname;
+const CERT_DIR = process.env.HTTPS_CERT_DIR || require('path').join(DATA_PARENT, 'certs');
+
 const SMS_PROVIDERS = ['demo', 'http', 'smsgate', 'textbee', 'smsru', 'smsaero', 'twilio'];
 const requestedProvider = pick('SMS_PROVIDER', s.provider, 'demo').toLowerCase();
 if (!SMS_PROVIDERS.includes(requestedProvider)) {
@@ -208,7 +213,27 @@ module.exports = {
     enabled: String(pick('HTTPS', secrets.https_enabled, '1')) !== '0',
     port: Number(pick('HTTPS_PORT', secrets.https_port, 3443)),
     // Папка кэша: в десктопе кладём рядом с данными, иначе — в проект.
-    dir: process.env.HTTPS_CERT_DIR
-      || require('path').join(process.env.UPLOAD_DIR ? require('path').dirname(process.env.UPLOAD_DIR) : __dirname, 'certs'),
+    dir: CERT_DIR,
+
+    // ---------- Боевой сертификат для домена (Let's Encrypt) ----------
+    // Самоподписанный сертификат убирает «незащищённое соединение» только в
+    // локальной сети. На внешнем домене браузер показывает предупреждение,
+    // поэтому для maxgram.ru нужен сертификат от центра сертификации.
+    //
+    // Достаточно указать домен: сертификат ищем в certs/live/<домен>/ и, если
+    // он есть, поднимаем HTTPS на 443 вместо самоподписанного на 3443.
+    domain: String(pick('DOMAIN', secrets.domain, '')).replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '').toLowerCase(),
+    certFile: pick('TLS_CERT_FILE', secrets.tls_cert_file) || null,
+    keyFile: pick('TLS_KEY_FILE', secrets.tls_key_file) || null,
+    // HTTP-01: Let's Encrypt проверяет домен, скачивая токен с 80 порта.
+    // Сервер раздаёт файлы отсюда, поэтому certbot/win-acme можно запускать
+    // в режиме webroot, не останавливая мессенджер.
+    acmeWebroot: process.env.ACME_WEBROOT || require('path').join(CERT_DIR, 'acme-challenge'),
+    // 443 — стандартный порт: без него в адресе останется «:3443», а часть
+    // сетей и WebView блокируют нестандартные порты.
+    publicPort: Number(pick('TLS_PORT', secrets.tls_port, 443)),
+    // Редирект http→https включаем только когда боевой сертификат поднят:
+    // на localhost и в локальной сети это сломало бы доступ по http.
+    redirectHttp: String(pick('HTTPS_REDIRECT', secrets.https_redirect, '1')) !== '0',
   },
 };

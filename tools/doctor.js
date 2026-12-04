@@ -504,6 +504,63 @@ async function sendTestSms(phone) {
   }
   console.log(hint(`redirect URI для провайдеров: ${config.publicUrl}/auth/<провайдер>/callback`))
 
+  /* ==================== HTTPS и домен ==================== */
+  console.log('\n' + BOLD + 'HTTPS и домен' + OFF)
+  const fs = require('fs')
+  const path = require('path')
+  const domain = config.https.domain
+  if (domain) {
+    console.log('  Домен: ' + ok(domain) + DIM + '   порт TLS ' + config.https.publicPort + ', HTTP→HTTPS: ' + (config.https.redirectHttp ? 'включён' : 'выключен') + OFF)
+
+    // Сертификат ищем там же, где его читает server.js: certbot-раскладка,
+    // win-acme и явные пути из конфига.
+    const live = path.join(config.https.dir, 'live', domain)
+    const pairs = [
+      [config.https.certFile, config.https.keyFile],
+      [path.join(live, 'fullchain.pem'), path.join(live, 'privkey.pem')],
+      [path.join(config.https.dir, domain + '.pem'), path.join(config.https.dir, domain + '-key.pem')],
+    ]
+    const found = pairs.find(([c, k]) => c && k && fs.existsSync(c) && fs.existsSync(k))
+    if (found) {
+      try {
+        const x509 = new crypto.X509Certificate(fs.readFileSync(found[0], 'utf8'))
+        const validTo = new Date(x509.validTo)
+        const daysLeft = Math.floor((validTo - Date.now()) / 86400000)
+        const cn = /CN=([^,/]+)/.exec(x509.issuer || '')
+        console.log('  Сертификат: ' + ok('боевой') + '  до ' + validTo.toLocaleDateString('ru-RU') +
+          ' (' + daysLeft + ' дн.)' + DIM + '  выдал: ' + (cn ? cn[1].trim() : 'неизвестно') + OFF)
+        if (daysLeft < 21) {
+          console.log(hint('Скоро истечёт — продлите: node tools/letsencrypt.js renew ' + domain))
+        }
+      } catch (e) {
+        console.log('  Сертификат: ' + bad('файлы есть, но не читаются') + ' — ' + e.message)
+      }
+    } else {
+      console.log('  Сертификат: ' + warn('боевого нет') + ' — сервер поднимет самоподписанный на ' + config.https.port)
+      console.log(hint('Выпустить: node tools/letsencrypt.js issue ' + domain))
+    }
+    console.log(hint('ACME-токены раздаются из: ' + config.https.acmeWebroot))
+
+    // Без DNS-записи ни сертификат, ни туннель снаружи не заработают
+    try {
+      const r = await fetchJson('https://dns.google/resolve?name=' + encodeURIComponent(domain) + '&type=A')
+      const ans = (r.json && r.json.Answer || []).filter((a) => a.type === 1 || a.type === 5).map((a) => a.data)
+      if (r.json && r.json.Status === 0 && ans.length) {
+        console.log('  DNS: ' + ok('настроен') + DIM + '   ' + ans.join(', ') + OFF)
+      } else {
+        console.log('  DNS: ' + bad('домен не разрешается') + ' (Status ' + (r.json ? r.json.Status : '?') + ')')
+        console.log(hint('Заведите A-запись ' + domain + ' на внешний IP, либо перенесите NS в Cloudflare'))
+        console.log(hint('Диагностика домена: node tools/domain-check.js'))
+      }
+    } catch (e) {
+      console.log('  DNS: ' + warn('не удалось проверить') + ' — ' + e.message)
+    }
+  } else {
+    console.log('  Домен: ' + warn('не задан') + DIM + '   DOMAIN в окружении или domain в secrets.js' + OFF)
+    console.log(hint('HTTPS для локальной сети работает самоподписанным сертификатом на ' + config.https.port))
+  }
+  console.log(hint('Публичный адрес: A) node tools/letsencrypt.js issue <домен>   B) node tools/tunnel.js check'))
+
   if (testPhone) {
     console.log('\n' + BOLD + `Тестовая SMS на ${testPhone}` + OFF)
     await sendTestSms(testPhone)
