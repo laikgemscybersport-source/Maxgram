@@ -1411,9 +1411,14 @@ export default function App() {
   const isSelf = !!activeChat?.is_self
   const typingName = activeKey ? typing[activeKey] : null
   const usersById = Object.fromEntries(directory.map((u) => [u.id, u]))
-  // Присутствие приходит ws-событием 'users' при каждом входе/выходе, поэтому
-  // лента и зелёные точки не устаревают между опросами.
-  const onlineUsers = directory.filter((u) => u.id !== user.id && u.online)
+  /* Лента над списком чатов показывает всех зарегистрированных, а не только тех,
+     кто публикует истории: любой человек — потенциальный собеседник. Список приходит
+     из /api/users и обновляется ws-событием 'users' при входе/выходе, поэтому точка
+     «в сети» всегда свежая. В «Невидимке» (privacy: invisible) в online не попадаем.
+     Вверх поднимаем тех, кто сейчас в сети, дальше — по алфавиту. */
+  const people = directory
+    .filter((u) => u.id !== user.id)
+    .sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || displayNameOf(a).localeCompare(displayNameOf(b), 'ru'))
   const settings = activeChat?.settings || {}
   const noCopy = !!settings.no_copy
 
@@ -1457,8 +1462,8 @@ export default function App() {
         onAddStory={() => setStoryComposer(true)}
         tab={tab}
         onTabChange={setTab}
-        onlineUsers={onlineUsers}
-        onStartChat={startChat}
+        people={people}
+        onOpenProfile={openUserProfile}
       />
 
       {view === 'chat' && peer ? (

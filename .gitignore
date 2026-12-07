@@ -50,3 +50,7 @@ desktop11/
 desktop12/
 desktop13/
 certs/
+server.log
+server.err
+maxgram-for-github.zip
+maxgram-web.zip

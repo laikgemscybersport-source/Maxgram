@@ -518,11 +518,20 @@ export function ChatHeader({ peer, statusText, typing, onBack, onInfo, onCall, o
   )
 }
 
-/* ==================== ИСТОРИИ (24 часа) ==================== */
+/* ==================== ИСТОРИИ И ЛЮДИ (24 часа) ==================== */
 
-export function StoriesBar({ groups, meId, onOpen, onAdd }) {
-  if (!groups?.length && !meId) return null
+/* Лента показывает всех зарегистрированных, а не только авторов историй:
+   человек без истории — тоже точка входа в диалог. У авторов кольцо цветное,
+   у остальных нейтральное, а зелёная точка и подпись «в сети» подсказывают,
+   к кому есть смысл писать прямо сейчас.
+   Клик по кружку ведёт в профиль, оттуда «Написать» — в личный чат. */
+export function StoriesBar({ groups, people, meId, onOpen, onAdd, onOpenProfile }) {
+  if (!groups?.length && !people?.length && !meId) return null
   const mineGroup = meId ? groups?.find((g) => g.user.id === meId) : null
+  // Люди без своей истории дописываются после авторов: сначала «свежее»,
+  // потом те, кто ещё не публиковал.
+  const storyIds = new Set((groups || []).map((g) => g.user.id))
+  const others = (people || []).filter((u) => u.id !== meId && !storyIds.has(u.id))
   return (
     <div className="stories">
       {/* Свой круг показываем один раз: если история уже есть, «+» живёт на нём,
@@ -536,7 +545,7 @@ export function StoriesBar({ groups, meId, onOpen, onAdd }) {
           <span className="story-name">Ваша</span>
         </button>
       )}
-      {groups.map((g) => {
+      {(groups || []).map((g) => {
         const seen = g.items.every((s) => s.seen)
         const mine = g.user.id === meId
         // Кольцо своего цвета у каждого автора — как в десктопном Telegram,
@@ -571,6 +580,19 @@ export function StoriesBar({ groups, meId, onOpen, onAdd }) {
           </button>
         )
       })}
+      {others.map((u) => (
+        <button
+          key={u.id}
+          className="story person"
+          onClick={() => onOpenProfile?.(u)}
+          title={`${displayNameOf(u)} — открыть профиль`}
+        >
+          <div className="story-ring plain">
+            <Avatar user={u} size="story" ring={false} online={u.online} />
+          </div>
+          <span className="story-name">{shortNameOf(u)}</span>
+        </button>
+      ))}
     </div>
   )
 }
@@ -726,34 +748,6 @@ export function StoryComposer({ onCancel, onPublish }) {
 
 /* ==================== КТО В СЕТИ ==================== */
 
-/*
- * Лента «В сети» над списком чатов. Список приходит из /api/users и обновляется
- * тем же ws-событием 'users', которое сервер рассылает при входе и выходе
- * собеседника, поэтому точка на аватаре и эта лента всегда свежие.
- * В «Невидимке» (privacy: invisible) пользователь в online не попадает.
- */
-export function OnlineStrip({ users, onSelect }) {
-  if (!users?.length) return null
-  return (
-    <div className="online-strip">
-      <div className="online-head">
-        <span className="online-dot" />
-        <span>В сети — {users.length}</span>
-      </div>
-      <div className="online-list">
-        {users.map((u) => (
-          <button key={u.id} className="online-item" onClick={() => onSelect(u.id)} title={displayNameOf(u)}>
-            <div className="online-ring">
-              <Avatar user={u} size="sm" ring={false} online />
-            </div>
-            <span className="online-name">{shortNameOf(u)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 /* ==================== САЙДБАР ==================== */
 
 const TABS = [
@@ -771,7 +765,7 @@ export function chatBucket(c) {
   return 'dm'
 }
 
-export function Sidebar({ chats, activeKey, onSelect, onMenu, onNewChat, theme, onTheme, stories, onOpenStory, onAddStory, meId, tab: tabProp, onTabChange, onlineUsers, onStartChat }) {
+export function Sidebar({ chats, activeKey, onSelect, onMenu, onNewChat, theme, onTheme, stories, onOpenStory, onAddStory, meId, tab: tabProp, onTabChange, people, onOpenProfile }) {
   const [q, setQ] = useState('')
   const [tabInner, setTabInner] = useState('all')
   // Вкладка нужна и App (правая пустая панель), поэтому состояние поднимаем наверх,
@@ -797,9 +791,14 @@ export function Sidebar({ chats, activeKey, onSelect, onMenu, onNewChat, theme, 
         </button>
       </div>
 
-      {stories?.length ? <StoriesBar groups={stories} meId={meId} onOpen={onOpenStory} onAdd={onAddStory} /> : null}
-
-      {onlineUsers?.length ? <OnlineStrip users={onlineUsers} onSelect={onStartChat} /> : null}
+      <StoriesBar
+        groups={stories}
+        people={people}
+        meId={meId}
+        onOpen={onOpenStory}
+        onAdd={onAddStory}
+        onOpenProfile={onOpenProfile}
+      />
 
       <div className="tabs">
         {TABS.map((t) => (
