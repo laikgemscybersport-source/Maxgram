@@ -2817,18 +2817,25 @@ server.listen(PORT, () => {
   const publicTls = config.https.domain ? loadPublicTls() : null;
   if (publicTls) {
     try {
-      httpsServer = https.createServer({ key: publicTls.key, cert: publicTls.cert }, app);
-      httpsWss = new WebSocketServer({ server: httpsServer });
-      httpsWss.on('connection', handleSocket);
-      httpsWss.on('close', () => clearInterval(heartbeat));
-      httpsServer.on('error', (e) => {
+      const srv = https.createServer({ key: publicTls.key, cert: publicTls.cert }, app);
+      // wss поднимаем только после успешного listen: WebSocketServer с опцией
+      // server переизлучает ошибки сервера, а необработанный 'error' роняет процесс.
+      let listening = false;
+      srv.on('error', (e) => {
+        if (listening) return;
         console.log('  HTTPS на ' + config.https.publicPort + ' не поднялся: ' + e.message);
         httpsServer = null;
         publicTlsLoaded = false;
         startLocalHttps();
       });
-      httpsServer.listen(config.https.publicPort, () => {
-        const hp = httpsServer.address().port;
+      srv.listen(config.https.publicPort, () => {
+        listening = true;
+        httpsServer = srv;
+        httpsWss = new WebSocketServer({ server: srv });
+        httpsWss.on('connection', handleSocket);
+        httpsWss.on('close', () => clearInterval(heartbeat));
+        httpsWss.on('error', (e) => console.log('  HTTPS websocket: ' + e.message));
+        const hp = srv.address().port;
         httpsCertInfo = { port: hp, hosts: [config.https.domain], created: false, notAfter: publicTls.notAfter, public: true };
         console.log('  HTTPS (боевой сертификат, ' + publicTls.source + '): https://' +
           config.https.domain + (hp === 443 ? '' : ':' + hp));
@@ -2847,22 +2854,41 @@ server.listen(PORT, () => {
 
 // Локальный HTTPS: самоподписанный сертификат на отдельном порту. Нужен, чтобы
 // камера и микрофон работали в домашней сети до появления боевого сертификата.
-function startLocalHttps() {
+//
+// Порт по умолчанию фиксирован (3443), чтобы адрес не менялся между запусками:
+// его диктуют другим устройствам и запоминают. Но в десктопе рядом с обычным
+// сервером он бывает занят — тогда второй экземпляр молча оставался без HTTPS и
+// экран «Доступ по сети» писал, что камера не заработает. Поэтому при занятом
+// порте поднимаемся на свободном, а не отключаем HTTPS вовсе.
+function startLocalHttps(port = config.https.port, retried = false) {
   if (!config.https.enabled || httpsServer) return;
   try {
     const hosts = lanAddresses();
     const { key, cert, created, notAfter } = ensureCert(config.https.dir, { hosts });
-    httpsServer = https.createServer({ key, cert }, app);
-    httpsWss = new WebSocketServer({ server: httpsServer });
-    httpsWss.on('connection', handleSocket);
-    httpsWss.on('close', () => clearInterval(heartbeat));
-    httpsServer.on('error', (e) => {
-      console.log('  HTTPS не поднялся: ' + e.message);
+    const srv = https.createServer({ key, cert }, app);
+    // WebSocketServer с опцией server переизлучает ошибки сервера как свои,
+    // а необработанный 'error' в Node роняет процесс. Поэтому вешаем wss только
+    // после успешного listen, когда порт уже наш.
+    let listening = false;
+    srv.on('error', (e) => {
+      if (listening) return;
       httpsServer = null;
       httpsCertInfo = null;
+      if (e.code === 'EADDRINUSE' && !retried) {
+        console.log('  Порт ' + port + ' занят, HTTPS берёт свободный');
+        startLocalHttps(0, true);
+        return;
+      }
+      console.log('  HTTPS не поднялся: ' + e.message);
     });
-    httpsServer.listen(config.https.port, () => {
-      const hp = httpsServer.address().port;
+    srv.listen(port, () => {
+      listening = true;
+      httpsServer = srv;
+      httpsWss = new WebSocketServer({ server: srv });
+      httpsWss.on('connection', handleSocket);
+      httpsWss.on('close', () => clearInterval(heartbeat));
+      httpsWss.on('error', (e) => console.log('  HTTPS websocket: ' + e.message));
+      const hp = srv.address().port;
       httpsCertInfo = { port: hp, hosts, created, notAfter };
       const where = hosts.length ? hosts.map((ip) => `https://${ip}:${hp}`).join('  ') : `https://localhost:${hp}`;
       console.log('  HTTPS для камеры и звонков: ' + where);
