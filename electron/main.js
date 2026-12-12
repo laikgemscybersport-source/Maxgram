@@ -154,9 +154,9 @@ async function createWindow() {
   // В Electron 45 без check-обработчика getUserMedia блокируется до того, как
   // дойдёт до request-обработчика, и камера в десктопе просто не открывается.
   session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
-    ['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications'].includes(permission))
+    ['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications', 'geolocation'].includes(permission))
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
-    cb(['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications'].includes(permission))
+    cb(['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications', 'geolocation'].includes(permission))
   })
 
   win = new BrowserWindow({

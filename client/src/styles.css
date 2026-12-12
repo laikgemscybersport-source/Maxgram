@@ -1894,6 +1894,21 @@ textarea {
   flex-shrink: 0;
 }
 
+.audio-dl {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.audio-dl:hover {
+  color: var(--accent);
+  background: var(--hover);
+}
+
 /* ==================== МЕДИА-СООБЩЕНИЯ ==================== */
 .msg.media {
   padding: 4px;

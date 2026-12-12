@@ -102,8 +102,8 @@ const STORY_TTL = 24 * 3600 * 1000;
    SEED_DEMO=1 node server.js */
 const SEED_DEMO = String(process.env.SEED_DEMO || '0') === '1';
 
-if (SEED_DEMO) {
-
+/* Список демо-аккаунтов вынесен наружу из блока SEED_DEMO: он нужен ещё и для
+   того, чтобы вычистить этих «ботов» из рабочей базы (см. purgeDemoUsers ниже). */
 const DEMO_ACCOUNTS = [
   { id: 'u1', name: 'Алексей', phone: '+79991234567', username: 'alexey', bio: 'Разработчик. Люблю код и кофе ☕' },
   { id: 'u2', name: 'Мария', phone: '+79992345678', username: 'masha', bio: 'Дизайнер. Рисую интерфейсы 🎨' },
@@ -111,6 +111,9 @@ const DEMO_ACCOUNTS = [
   { id: 'u4', name: 'Елена', phone: '+79994567890', username: 'elena', bio: 'Аналитик данных 📊' },
   { id: 'u5', name: 'Иван', phone: '+79995678901', username: 'ivan', bio: 'QA инженер. Ломать — не строить 🔧' },
 ];
+
+if (SEED_DEMO) {
+
 for (const a of DEMO_ACCOUNTS) {
   users[a.id] = {
     ...a,
@@ -287,6 +290,62 @@ if (DATA_FILE) {
   setInterval(persist, PERSIST_MS).unref();
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, persist);
   process.on('exit', persist);
+}
+
+/* ==================== ОЧИСТКА ДЕМО-АККАУНТОВ ====================
+   Приложение раньше могло запускаться с SEED_DEMO=1 (так делают тесты), и
+   аккаунты u1–u5 оседали в DATA_FILE. В рабочей базе они выглядели как живые
+   люди: попадали в ленту и в список чатов. Если демо явно не запрошено,
+   вычищаем их вместе с перепиской, историями и заявками в друзья. */
+function purgeDemoUsers() {
+  const demoIds = new Set(DEMO_ACCOUNTS.map((a) => a.id));
+  const demoPhones = new Set(DEMO_ACCOUNTS.map((a) => a.phone));
+  const gone = new Set();
+  for (const [id, u] of Object.entries(users)) {
+    if (demoIds.has(id) || demoPhones.has(u.phone)) gone.add(id);
+  }
+  if (!gone.size) return 0;
+
+  for (const id of gone) {
+    delete users[id];
+    delete stories[id];
+    delete friends[id];
+  }
+  for (const uid of Object.keys(friends)) friends[uid] = (friends[uid] || []).filter((x) => !gone.has(x));
+  for (const key of Object.keys(friendRequests)) {
+    const r = friendRequests[key];
+    if (gone.has(r.from) || gone.has(r.to)) delete friendRequests[key];
+  }
+  // Личные чаты: убираем, если в ключе есть демо-участник или он писал сообщения.
+  for (const key of Object.keys(chats)) {
+    let hit = (chats[key] || []).some((m) => gone.has(m.sender_id));
+    if (!hit && key.startsWith('p:')) hit = key.slice(2).split(',').some((id) => gone.has(id));
+    if (hit) {
+      delete chats[key];
+      delete pins[key];
+      delete chatSettings[key];
+      delete chatEvents[key];
+    }
+  }
+  for (const g of Object.values(groups)) {
+    g.members = (g.members || []).filter((id) => !gone.has(id));
+    g.admins = (g.admins || []).filter((id) => !gone.has(id));
+  }
+  for (const [gid, g] of Object.entries(groups)) if (!g.members.length) delete groups[gid];
+  for (const c of Object.values(channels)) {
+    c.members = (c.members || []).filter((id) => !gone.has(id));
+    c.admins = (c.admins || []).filter((id) => !gone.has(id));
+  }
+  for (const [cid, c] of Object.entries(channels)) if (!c.members.length) delete channels[cid];
+  return gone.size;
+}
+
+if (DATA_FILE && !SEED_DEMO) {
+  const removed = purgeDemoUsers();
+  if (removed) {
+    console.log('Из рабочей базы удалены демо-аккаунты: ' + removed);
+    persist(); // сразу, иначе «боты» вернутся, если закрыть программу до таймера
+  }
 }
 
 /* ==================== ХЕЛПЕРЫ ==================== */
@@ -1225,6 +1284,44 @@ app.get('/api/me', auth, (req, res) => {
 app.post('/api/auth/logout', auth, (req, res) => {
   req.user.last_seen = new Date().toISOString();
   sessions.delete(req.token);
+  res.json({ ok: true });
+});
+
+/* Полное удаление аккаунта. Пользователь исчезает из справочника, его сессии
+   закрываются, личные диалоги и истории удаляются, а из групп/каналов он
+   выходит (опустевшие сообщества тоже убираются). Загруженные им файлы чистим. */
+app.delete('/api/me', auth, (req, res) => {
+  const meId = req.userId;
+  for (const [t, uid] of Array.from(sessions.entries())) if (uid === meId) sessions.delete(t);
+  delete friends[meId];
+  for (const uid of Object.keys(friends)) friends[uid] = (friends[uid] || []).filter((x) => x !== meId);
+  for (const k of Object.keys(friendRequests)) {
+    const r = friendRequests[k];
+    if (r.from === meId || r.to === meId) delete friendRequests[k];
+  }
+  delete stories[meId];
+  for (const key of Object.keys(chats)) {
+    if (key.startsWith('p:') && key.slice(2).split(',').includes(meId)) {
+      delete chats[key];
+      delete pins[key];
+      delete chatSettings[key];
+      delete chatEvents[key];
+    }
+  }
+  for (const g of Object.values(groups)) {
+    g.members = (g.members || []).filter((id) => id !== meId);
+    g.admins = (g.admins || []).filter((id) => id !== meId);
+  }
+  for (const [gid, g] of Object.entries(groups)) if (!g.members.length) delete groups[gid];
+  for (const c of Object.values(channels)) {
+    c.members = (c.members || []).filter((id) => id !== meId);
+    c.admins = (c.admins || []).filter((id) => id !== meId);
+  }
+  for (const [cid, c] of Object.entries(channels)) if (!c.members.length) delete channels[cid];
+  delete users[meId];
+  try { fs.rmSync(path.join(UPLOAD_DIR, meId), { recursive: true, force: true }); } catch { /* нет папки — не беда */ }
+  broadcastUsers();
+  persist();
   res.json({ ok: true });
 });
 

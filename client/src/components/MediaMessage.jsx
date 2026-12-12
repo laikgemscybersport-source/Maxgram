@@ -61,7 +61,7 @@ function Waveform({ seed, active }) {
   )
 }
 
-export function AudioBubble({ src, dur, kind, out }) {
+export function AudioBubble({ src, dur, kind, out, name }) {
   const ref = useRef(null)
   const [playing, setPlaying] = useState(false)
   const [t, setT] = useState(0)
@@ -102,6 +102,13 @@ export function AudioBubble({ src, dur, kind, out }) {
       </div>
       <span className="audio-dur">{fmtDur(shown)}</span>
       {kind === 'voice' && <span className="voice-tag">🎤</span>}
+      {/* Музыка (не голосовое) должна сохраняться на устройство: даём явную кнопку
+          скачивания, потому что <audio> только проигрывает и файл не сохраняет. */}
+      {kind === 'audio' && src && (
+        <a className="audio-dl" href={src} download={name || 'audio'} title="Скачать трек" rel="noreferrer">
+          <IconDownload width={18} height={18} />
+        </a>
+      )}
     </div>
   )
 }

@@ -104,6 +104,7 @@ export const api = {
   register: (payload) => request('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   me: () => request('/me'),
   logout: () => request('/auth/logout', { method: 'POST' }),
+  deleteAccount: () => request('/me', { method: 'DELETE' }),
   updateProfile: (payload) => request('/me', { method: 'PUT', body: JSON.stringify(payload) }),
   uploadAvatar: (file) => {
     const fd = new FormData();

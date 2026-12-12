@@ -165,6 +165,7 @@ export default function App() {
   const [eventOpen, setEventOpen] = useState(false)
   const [lightbox, setLightbox] = useState(null)
   const [confirmLogout, setConfirmLogout] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [notice, setNotice] = useState('')
   const [call, setCall] = useState(null)
 
@@ -817,6 +818,20 @@ export default function App() {
     setProfilePeer(false)
     setConfirmLogout(false)
   }, [])
+
+  // Удаление аккаунта: сервер стирает пользователя и его данные, затем локальное
+  // состояние очищается так же, как при обычном выходе.
+  const doDeleteAccount = useCallback(async () => {
+    try {
+      await api.deleteAccount()
+    } catch (e) {
+      toast(e.message || 'Не удалось удалить аккаунт')
+      setConfirmDelete(false)
+      return
+    }
+    setConfirmDelete(false)
+    doLogout()
+  }, [doLogout, toast])
 
   useEffect(
     () => () => {
@@ -1653,6 +1668,8 @@ export default function App() {
           onSave={saveProfile}
           onAvatar={saveAvatar}
           onNet={() => { setProfileMe(false); setNetOpen(true) }}
+          onLogout={() => { setProfileMe(false); setConfirmLogout(true) }}
+          onDeleteAccount={() => { setProfileMe(false); setConfirmDelete(true) }}
           onFavorites={() => {
             setProfileMe(false)
             const key = 's:' + user.id
@@ -1747,6 +1764,17 @@ export default function App() {
           confirmLabel="Выйти"
           onConfirm={doLogout}
           onClose={() => setConfirmLogout(false)}
+        />
+      )}
+
+      {confirmDelete && (
+        <ConfirmModal
+          title="Удалить аккаунт?"
+          text="Профиль, переписка, истории и загруженные файлы будут стёрты без возможности восстановления."
+          confirmLabel="Удалить аккаунт"
+          danger
+          onConfirm={doDeleteAccount}
+          onClose={() => setConfirmDelete(false)}
         />
       )}
 

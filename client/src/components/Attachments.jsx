@@ -314,6 +314,13 @@ export function LocationComposer({ onCancel, onSend }) {
   const locate = () => {
     setErr('')
     if (!navigator.geolocation) { setErr('Геолокация недоступна в этом браузере'); return }
+    // Браузер отдаёт координаты только в защищённом контексте (https или localhost).
+    // По http://192.168… запрос молча падает с PERMISSION_DENIED, поэтому говорим
+    // прямо: нужно открыть приложение по https-адресу из «Доступа по сети».
+    if (window.isSecureContext === false) {
+      setErr('Геолокация работает только по https или через localhost. Откройте приложение по https-адресу (меню → «Доступ по сети»).')
+      return
+    }
     navigator.geolocation.getCurrentPosition(
       (p) => setPos({ lat: p.coords.latitude, lng: p.coords.longitude, name: 'Моё местоположение' }),
       (e) => setErr(e.code === 1 ? 'Вы запретили доступ к геолокации' : 'Не удалось определить координаты'),

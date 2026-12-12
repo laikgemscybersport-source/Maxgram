@@ -341,7 +341,7 @@ function BubbleContent({ msg, out, onOpenMedia, onOpenContact }) {
       return <MediaBubble msg={msg} onOpen={onOpenMedia} />
     case 'voice':
     case 'audio':
-      return <AudioBubble src={mediaUrl(msg.media?.url)} dur={msg.media?.dur} kind={msg.kind} out={out} />
+      return <AudioBubble src={mediaUrl(msg.media?.url)} dur={msg.media?.dur} kind={msg.kind} out={out} name={msg.media?.name} />
     case 'file':
       return <FileBubble msg={msg} />
     case 'location':
@@ -923,7 +923,7 @@ const PRESENCE_OPTIONS = [
   { k: 'invisible', label: 'Невидимка', hint: 'Никто не увидит ваш статус и время последнего входа', icon: <IconEyeOff width={20} height={20} /> },
 ]
 
-export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar, onCall, onVideo, onMessage, onFavorites, onManage, onLeave, onNet, onAddFriend, onRemoveFriend }) {
+export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar, onCall, onVideo, onMessage, onFavorites, onManage, onLeave, onNet, onAddFriend, onRemoveFriend, onLogout, onDeleteAccount }) {
   const [edit, setEdit] = useState(false)
   const [form, setForm] = useState({ name: peer?.name || '', prefix: peer?.prefix || '', username: peer?.username || '', bio: peer?.bio || '' })
   const [privacy, setPrivacy] = useState(peer?.privacy || 'visible')
@@ -1143,6 +1143,18 @@ export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar
                 {onNet && (
                   <div className="profile-actions">
                     <button onClick={onNet}><IconGlobe width={18} height={18} /> Доступ по сети</button>
+                  </div>
+                )}
+                {(onLogout || onDeleteAccount) && (
+                  <div className="profile-actions">
+                    {onLogout && (
+                      <button onClick={onLogout}><IconLogout width={18} height={18} /> Выйти из профиля</button>
+                    )}
+                    {onDeleteAccount && (
+                      <button className="danger" onClick={onDeleteAccount}>
+                        <IconTrash width={18} height={18} /> Удалить аккаунт
+                      </button>
+                    )}
                   </div>
                 )}
               </>
