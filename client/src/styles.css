@@ -643,6 +643,13 @@ textarea {
   margin: 0 auto 16px;
 }
 
+/* Логотип на экранах входа: синяя плитка с «М», без круглой подложки. */
+.login-logo-img {
+  display: block;
+  margin: 0 auto 16px;
+  border-radius: 24px;
+}
+
 .login-card h1 {
   font-size: 24px;
   margin-bottom: 6px;
@@ -4511,6 +4518,69 @@ textarea {
   color: #4caf50;
   flex-shrink: 0;
   margin-top: 2px;
+}
+
+/* Предупреждение внутри зелёной заметки: публичный адрес без боевого сертификата. */
+.net-note.net-note-warn {
+  background: rgba(240, 165, 0, 0.14);
+}
+
+/* Блок «развернуть публичный сайт из репозитория» на экране «Доступ по сети». */
+.net-deploy {
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--bg-hover);
+  margin-bottom: 12px;
+}
+
+.net-deploy-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.net-deploy-head svg {
+  color: var(--accent);
+}
+
+.net-deploy-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin: 0 0 10px;
+}
+
+.net-deploy-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.net-deploy-btn {
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.net-deploy-btn:hover {
+  filter: brightness(1.08);
+}
+
+.net-deploy-repo {
+  font-size: 13px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.net-deploy-repo:hover {
+  text-decoration: underline;
 }
 
 .net-warn {

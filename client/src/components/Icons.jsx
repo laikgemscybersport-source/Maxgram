@@ -417,6 +417,28 @@ export const IconLogo = (p) => (
   </svg>
 )
 
+/* Логотип MAXgram для экранов входа: синяя плитка со скруглёнными углами и
+   белая «М» — тот же глиф, что в PWA-иконке (tools/gen-pwa-icons.js). */
+export const IconBrandMark = ({ size = 76, ...p }) => (
+  <svg width={size} height={size} viewBox="0 0 100 100" {...p}>
+    <defs>
+      <linearGradient id="mg-brand" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#4fa3ff" />
+        <stop offset="100%" stopColor="#1e6fd9" />
+      </linearGradient>
+    </defs>
+    <rect width="100" height="100" rx="24" fill="url(#mg-brand)" />
+    <path
+      d="M25 75 V25 L50 55 L75 25 V75"
+      fill="none"
+      stroke="#fff"
+      strokeWidth="8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
 export const IconHistory = (p) => (
   <svg {...base} {...p}>
     <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />

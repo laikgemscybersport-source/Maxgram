@@ -1495,6 +1495,39 @@ app.get('/api/netinfo', auth, (req, res) => {
       public_port: httpsCertInfo.public ? config.https.publicPort : null,
     } : null,
     domain: config.https.domain || null,
+    /* Публичный сайт мессенджера. Его строят две вещи: домен с боевым сертификатом
+       (тогда адрес — https://домен без порта и браузер не ругается) и туннель,
+       который доводит этот сервер до интернета. Публичный адрес берём из
+       PUBLIC_URL, а если он не задан — из заголовков запроса через прокси. */
+    public_site: (() => {
+      const base = config.publicUrlExplicit ? config.publicUrl : publicOrigin(req);
+      if (!base) return null;
+      const isHttps = base.startsWith('https://');
+      const host = (() => { try { return new URL(base).hostname } catch { return null } })();
+      if (!host) return null;
+      // Домен задан, но боевого сертификата нет — сайт будет с предупреждением.
+      const ready = config.https.domain && httpsCertInfo?.public;
+      return {
+        url: base,
+        host,
+        https: isHttps,
+        // Сертификат боевой и адрес совпадает с доменом — браузер не покажет предупреждение.
+        verified: !!ready && host === config.https.domain,
+        domain: config.https.domain || null,
+        tunnel: !config.publicUrlExplicit,
+        note: ready
+          ? 'Боевой сертификат установлен — браузер не показывает предупреждение.'
+          : 'Чтобы адрес открывался без предупреждения, задайте домен и боевой сертификат (см. README, раздел «HTTPS для своего домена»).',
+      };
+    })(),
+    // Ссылка «развернуть публичный сайт из репозитория»: Render собирает проект
+    // по render.yaml и сам выдаёт https-адрес с валидным сертификатом. Так
+    // мессенджер доступен из интернета без своего сервера и без предупреждений.
+    deploy: {
+      repo: process.env.REPO_URL || 'https://github.com/laikgemscybersport-source/Maxgram',
+      url: 'https://render.com/deploy?repo=' +
+        encodeURIComponent(process.env.REPO_URL || 'https://github.com/laikgemscybersport-source/Maxgram'),
+    },
   });
 });
 

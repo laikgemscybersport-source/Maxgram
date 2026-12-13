@@ -125,7 +125,62 @@ export default function NetworkInfo({ onClose }) {
                 </>
               )}
 
-              {info.public_url && (
+              {info.public_site && (
+                <>
+                  <div className="hint-line">Публичный сайт</div>
+                  <div className="net-row">
+                    {info.public_site.verified
+                      ? <IconLock width={16} height={16} />
+                      : <IconGlobe width={16} height={16} />}
+                    <span className="net-url">{info.public_site.url}</span>
+                    <button className="net-copy" onClick={() => copy(info.public_site.url)} title="Скопировать">
+                      {copied === info.public_site.url ? <IconCheck width={16} height={16} /> : <IconCopy width={16} height={16} />}
+                    </button>
+                  </div>
+                  <div className={`net-note ${info.public_site.verified ? '' : 'net-note-warn'}`}>
+                    {info.public_site.verified ? (
+                      <span>
+                        <b>{info.public_site.host}</b> — {info.public_site.note}
+                        {' '}Доступ открыт через интернет: вход по SMS или Google.
+                      </span>
+                    ) : (
+                      <span>
+                        <b>{info.public_site.host}</b> — {info.public_site.note}
+                        {' '}Пока адрес работает только из локальной сети.
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Публичный сайт через репозиторий: Render разворачивает проект по
+                  render.yaml и выдаёт адрес с настоящим HTTPS-сертификатом —
+                  камера, микрофон и вход по SMS работают из интернета без
+                  самоподписанного предупреждения. */}
+              {info.deploy && !info.public_site?.verified && (
+                <div className="net-deploy">
+                  <div className="net-deploy-head">
+                    <IconGlobe width={16} height={16} />
+                    <span>Сайт в интернете с настоящим HTTPS</span>
+                  </div>
+                  <p className="net-deploy-text">
+                    Разверните мессенджер из репозитория на Render: он соберёт проект по
+                    <b> render.yaml</b> и выдаст адрес вида <b>https://…onrender.com</b> с
+                    валидным сертификатом. Камера, микрофон и звонки будут работать у всех,
+                    без предупреждений браузера.
+                  </p>
+                  <div className="net-deploy-actions">
+                    <a className="net-deploy-btn" href={info.deploy.url} target="_blank" rel="noreferrer">
+                      Развернуть сайт
+                    </a>
+                    <a className="net-deploy-repo" href={info.deploy.repo} target="_blank" rel="noreferrer">
+                      Репозиторий
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              {info.public_url && !info.public_site && (
                 <>
                   <div className="hint-line">Публичный адрес</div>
                   <div className="net-row">

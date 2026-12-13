@@ -694,6 +694,11 @@ async function login(phone, profile) {
   ok('netinfo: http_port', net.body.http_port === 3000);
   ok('netinfo: local_url указывает на localhost', net.body.local_url.startsWith('http://localhost:'));
 
+  // Публичный сайт: без PUBLIC_URL и домена сервер всё равно должен вернуть
+  // объект public_site (локальный адрес), чтобы экран «Доступ по сети» его показал.
+  ok('netinfo: есть public_site', !!net.body.public_site && typeof net.body.public_site.url === 'string');
+  ok('netinfo: public_site.verified=false без боевого сертификата', net.body.public_site.verified === false);
+
   a.ws.close();
   b.ws.close();
   cu6.ws.close();

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { api } from '../api'
-import { IconLogo, IconArrowLeft, IconClose } from './Icons.jsx'
+import { IconBrandMark, IconArrowLeft, IconClose } from './Icons.jsx'
 
 // Экран входа: телефон → код из SMS → создание профиля, плюс OAuth-провайдеры
 export default function AuthScreen({ onAuthed }) {
@@ -169,7 +169,7 @@ export default function AuthScreen({ onAuthed }) {
   return (
     <div className="login">
       <div className="login-card">
-        <div className="login-logo"><IconLogo width={38} height={38} /></div>
+        <IconBrandMark size={76} className="login-logo-img" />
 
         {step === 'phone' && (
           <>
