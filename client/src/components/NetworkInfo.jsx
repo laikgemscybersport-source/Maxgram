@@ -125,33 +125,55 @@ export default function NetworkInfo({ onClose }) {
                 </>
               )}
 
-              {info.public_site && (
-                <>
-                  <div className="hint-line">Публичный сайт</div>
-                  <div className="net-row">
-                    {info.public_site.verified
-                      ? <IconLock width={16} height={16} />
-                      : <IconGlobe width={16} height={16} />}
-                    <span className="net-url">{info.public_site.url}</span>
-                    <button className="net-copy" onClick={() => copy(info.public_site.url)} title="Скопировать">
-                      {copied === info.public_site.url ? <IconCheck width={16} height={16} /> : <IconCopy width={16} height={16} />}
-                    </button>
-                  </div>
-                  <div className={`net-note ${info.public_site.verified ? '' : 'net-note-warn'}`}>
-                    {info.public_site.verified ? (
-                      <span>
-                        <b>{info.public_site.host}</b> — {info.public_site.note}
-                        {' '}Доступ открыт через интернет: вход по SMS или Google.
-                      </span>
-                    ) : (
-                      <span>
-                        <b>{info.public_site.host}</b> — {info.public_site.note}
-                        {' '}Пока адрес работает только из локальной сети.
-                      </span>
+              {info.public_site && (() => {
+                const ps = info.public_site
+                // Домен сайта (maxgram.org) — главный адрес публичного сайта.
+                // Текущий адрес сервера показываем ниже: он нужен, пока домен не
+                // смотрит на этот сервер.
+                const siteUrl = ps.site?.url || ps.url
+                const siteDomain = ps.site?.domain || ps.host
+                const live = !!ps.site?.live
+                return (
+                  <>
+                    <div className="hint-line">Публичный сайт</div>
+                    <div className="net-row">
+                      {ps.verified
+                        ? <IconLock width={16} height={16} />
+                        : <IconGlobe width={16} height={16} />}
+                      <span className="net-url">{siteUrl}</span>
+                      <button className="net-copy" onClick={() => copy(siteUrl)} title="Скопировать">
+                        {copied === siteUrl ? <IconCheck width={16} height={16} /> : <IconCopy width={16} height={16} />}
+                      </button>
+                    </div>
+                    {ps.url !== siteUrl && (
+                      <div className="net-row muted">
+                        <IconGlobe width={16} height={16} />
+                        <span className="net-url">Текущий адрес: {ps.url}</span>
+                        <button className="net-copy" onClick={() => copy(ps.url)} title="Скопировать">
+                          {copied === ps.url ? <IconCheck width={16} height={16} /> : <IconCopy width={16} height={16} />}
+                        </button>
+                      </div>
                     )}
-                  </div>
-                </>
-              )}
+                    <div className={`net-note ${ps.verified ? '' : 'net-note-warn'}`}>
+                      {ps.verified ? (
+                        <span>
+                          <b>{siteDomain}</b> — {ps.note}
+                          {' '}Доступ открыт через интернет: вход по SMS или Google.
+                        </span>
+                      ) : live ? (
+                        <span>
+                          <b>{siteDomain}</b> — {ps.note}
+                        </span>
+                      ) : (
+                        <span>
+                          <b>{siteDomain}</b> — {ps.note}
+                          {' '}Сейчас сервер доступен только из локальной сети.
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )
+              })()}
 
               {/* Публичный сайт через репозиторий: Render разворачивает проект по
                   render.yaml и выдаёт адрес с настоящим HTTPS-сертификатом —

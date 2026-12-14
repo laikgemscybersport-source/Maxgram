@@ -92,6 +92,12 @@ const otpCodes = new Map();   // phone -> { code, expires, attempts }
 const oauthStates = new Map();
 const friends = {};           // userId -> [friendId] (двусторонне: у обоих есть запись)
 const friendRequests = {};    // 'from:to' -> { from, to, at } — входящая заявка
+/* Удалённые аккаунты: phone -> { phone, name, username, deleted_at }.
+   Сам номер здесь не блокируется — под ним можно зарегистрироваться снова
+   (в том числе как другой человек). Запись нужна, чтобы при входе по этому
+   номеру честно сказать: «аккаунт удалён, создайте новый профиль», и
+   подставить прежнее имя. */
+const deletedPhones = {};
 
 const STORY_TTL = 24 * 3600 * 1000;
 
@@ -245,7 +251,7 @@ function persist() {
     version: 1,
     saved_at: new Date().toISOString(),
     users, groups, channels, chats, pins, chatSettings, stories, invites, chatEvents,
-    friends, friendRequests,
+    friends, friendRequests, deletedPhones,
     sessions: Array.from(sessions.entries()),
   };
   const tmp = DATA_FILE + '.tmp';
@@ -272,6 +278,7 @@ if (DATA_FILE && fs.existsSync(DATA_FILE)) {
     replaceAll(chatEvents, saved.chatEvents);
     replaceAll(friends, saved.friends);
     replaceAll(friendRequests, saved.friendRequests);
+    replaceAll(deletedPhones, saved.deletedPhones);
     sessions.clear();
     for (const [token, uid] of saved.sessions || []) sessions.set(token, uid);
     // просроченные истории убираем сразу, иначе они остались бы «навсегда»
@@ -1231,7 +1238,19 @@ app.post('/api/auth/verify', (req, res) => {
   const existing = findUserByPhone(phone);
   if (existing) return res.json(issueSession(existing));
 
-  // Новый номер — просим создать профиль
+  // Новый номер — просим создать профиль. Если этот номер раньше был удалён,
+  // сообщаем об этом: вход под старым аккаунтом невозможен, но номер свободен.
+  const wasDeleted = deletedPhones[phone];
+  if (wasDeleted) {
+    return res.json({
+      needs_profile: true,
+      phone,
+      deleted_account: true,
+      deleted_at: wasDeleted.deleted_at || null,
+      suggested_name: wasDeleted.name || undefined,
+      suggested_username: wasDeleted.username || undefined,
+    });
+  }
   res.json({ needs_profile: true, phone });
 });
 
@@ -1274,6 +1293,8 @@ app.post('/api/auth/register', (req, res) => {
 function issueSession(user) {
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, user.id);
+  // Сохраняем сразу: если процесс умрёт через секунду, вход не придётся проходить заново.
+  persist();
   return { token, user: privateUser(user) };
 }
 
@@ -1300,6 +1321,11 @@ app.delete('/api/me', auth, (req, res) => {
     if (r.from === meId || r.to === meId) delete friendRequests[k];
   }
   delete stories[meId];
+  // Личное «Избранное» тоже уходит вместе с аккаунтом.
+  delete chats[selfKey(meId)];
+  delete pins[selfKey(meId)];
+  delete chatSettings[selfKey(meId)];
+  delete chatEvents[selfKey(meId)];
   for (const key of Object.keys(chats)) {
     if (key.startsWith('p:') && key.slice(2).split(',').includes(meId)) {
       delete chats[key];
@@ -1318,6 +1344,17 @@ app.delete('/api/me', auth, (req, res) => {
     c.admins = (c.admins || []).filter((id) => id !== meId);
   }
   for (const [cid, c] of Object.entries(channels)) if (!c.members.length) delete channels[cid];
+  const gone = users[meId];
+  // Номер запоминаем: он не блокируется, под ним можно зарегистрироваться снова,
+  // но при входе клиент скажет, что аккаунт был удалён, и подставит прежнее имя.
+  if (gone && gone.phone) {
+    deletedPhones[gone.phone] = {
+      phone: gone.phone,
+      name: gone.name || null,
+      username: gone.username || null,
+      deleted_at: new Date().toISOString(),
+    };
+  }
   delete users[meId];
   try { fs.rmSync(path.join(UPLOAD_DIR, meId), { recursive: true, force: true }); } catch { /* нет папки — не беда */ }
   broadcastUsers();
@@ -1501,23 +1538,36 @@ app.get('/api/netinfo', auth, (req, res) => {
        PUBLIC_URL, а если он не задан — из заголовков запроса через прокси. */
     public_site: (() => {
       const base = config.publicUrlExplicit ? config.publicUrl : publicOrigin(req);
-      if (!base) return null;
-      const isHttps = base.startsWith('https://');
-      const host = (() => { try { return new URL(base).hostname } catch { return null } })();
-      if (!host) return null;
-      // Домен задан, но боевого сертификата нет — сайт будет с предупреждением.
-      const ready = config.https.domain && httpsCertInfo?.public;
+      const hostOf = (u) => { try { return new URL(u).hostname } catch { return null } };
+      const host = base ? hostOf(base) : null;
+      // Домен сайта: либо DOMAIN (тот, для которого выпущен сертификат),
+      // либо публичный домен из PUBLIC_DOMAIN (по умолчанию maxgram.org).
+      const siteDomain = config.publicDomain || config.https.domain || null;
+      const siteUrl = siteDomain ? 'https://' + siteDomain : null;
+      // Боевой сертификат есть и адрес совпадает с доменом — браузер не ругается.
+      const ready = config.https.domain && httpsCertInfo && httpsCertInfo.public;
+      const verified = !!ready && host === config.https.domain;
+      if (!host && !siteDomain) return null;
       return {
-        url: base,
-        host,
-        https: isHttps,
-        // Сертификат боевой и адрес совпадает с доменом — браузер не покажет предупреждение.
-        verified: !!ready && host === config.https.domain,
+        url: host ? base : siteUrl,
+        host: host || siteDomain,
+        https: host ? base.startsWith('https://') : true,
+        verified,
         domain: config.https.domain || null,
+        /* Целевой домен сайта. Пока он не смотрит на этот сервер, адрес выше —
+           локальный или временный; экран показывает домен и что осталось сделать. */
+        site: siteDomain ? {
+          domain: siteDomain,
+          url: siteUrl,
+          live: !!host && host === siteDomain,
+          https: !!host && base.startsWith('https://'),
+        } : null,
         tunnel: !config.publicUrlExplicit,
-        note: ready
+        note: verified
           ? 'Боевой сертификат установлен — браузер не показывает предупреждение.'
-          : 'Чтобы адрес открывался без предупреждения, задайте домен и боевой сертификат (см. README, раздел «HTTPS для своего домена»).',
+          : host
+            ? `Домен ${siteDomain || 'сайта'} ещё не смотрит на этот сервер. Направьте его A-записью сюда и выпустите сертификат (README, раздел «HTTPS для своего домена»); тогда адрес будет ${siteUrl || 'без предупреждения'}.`
+            : 'Укажите домен сайта (PUBLIC_DOMAIN) и выпустите для него сертификат.',
       };
     })(),
     // Ссылка «развернуть публичный сайт из репозитория»: Render собирает проект

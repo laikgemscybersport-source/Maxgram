@@ -160,6 +160,13 @@ module.exports = {
     (process.env.PUBLIC_URL !== undefined && process.env.PUBLIC_URL !== '') ||
     !!(secrets.public_url && secrets.public_url !== ''),
 
+  // Домен публичного сайта. От него отличается от публичного адреса: адрес
+  // «здесь и сейчас» (localhost, IP в локальной сети, туннель), а домен — тот,
+  // который должен указывать на этот сервер. Меняется переменной PUBLIC_DOMAIN.
+  publicDomain: String(
+    pick('PUBLIC_DOMAIN', secrets.public_domain, 'maxgram.org')
+  ).replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '').toLowerCase(),
+
   // Ограничение на выдачу кодов: с одного номера и с одного IP за час.
   // Без него публичный сайт позволяет сжечь весь баланс SMS-шлюза за вечер.
   rateLimit: {

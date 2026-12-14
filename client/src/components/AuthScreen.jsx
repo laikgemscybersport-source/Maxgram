@@ -22,6 +22,9 @@ export default function AuthScreen({ onAuthed }) {
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
   const [bio, setBio] = useState('')
+  // Номер раньше принадлежал удалённому аккаунту: сервер сообщает об этом,
+  // чтобы человек понимал, почему после кода снова просят профиль.
+  const [deletedInfo, setDeletedInfo] = useState(null)
 
   const codeRef = useRef(null)
   const timerRef = useRef(null)
@@ -87,6 +90,14 @@ export default function AuthScreen({ onAuthed }) {
     try {
       const res = await api.verifyCode(phone, value)
       if (res.needs_profile) {
+        if (res.deleted_account) {
+          setDeletedInfo(res)
+          // Подставляем прежнее имя: чаще всего человек возвращается в свой же аккаунт.
+          if (res.suggested_name) setName((n) => n || res.suggested_name)
+          if (res.suggested_username) setUsername((u) => u || res.suggested_username)
+        } else {
+          setDeletedInfo(null)
+        }
         setStep('profile')
       } else if (res.token) {
         onAuthed(res.token, res.user)
@@ -266,6 +277,13 @@ export default function AuthScreen({ onAuthed }) {
           <>
             <h1>Новый аккаунт</h1>
             <p>Номер {phone} подтверждён. Создайте личный профиль.</p>
+            {deletedInfo && (
+              <div className="auth-note auth-note-warn">
+                Этот номер раньше принадлежал удалённому аккаунту
+                {deletedInfo.suggested_name ? ` (${deletedInfo.suggested_name})` : ''}.
+                Войти в него нельзя, но номер свободен — создайте новый профиль, даже под другим именем.
+              </div>
+            )}
             <div className="field">
               <label>Имя *</label>
               <input className="search-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Как вас зовут" maxLength={40} />

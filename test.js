@@ -698,6 +698,38 @@ async function login(phone, profile) {
   // объект public_site (локальный адрес), чтобы экран «Доступ по сети» его показал.
   ok('netinfo: есть public_site', !!net.body.public_site && typeof net.body.public_site.url === 'string');
   ok('netinfo: public_site.verified=false без боевого сертификата', net.body.public_site.verified === false);
+  // Домен публичного сайта: экран «Доступ по сети» показывает его как основной адрес.
+  ok('netinfo: public_site.site.domain = maxgram.org',
+    net.body.public_site.site && net.body.public_site.site.domain === 'maxgram.org',
+    JSON.stringify(net.body.public_site.site));
+  ok('netinfo: public_site.site.url — https',
+    String(net.body.public_site.site?.url || '').startsWith('https://'));
+
+  /* Удаление аккаунта с сохранением номера: номер освобождается и запоминается,
+     поэтому под ним можно зарегистрироваться снова — даже как другой человек. */
+  const gonePhone = '+79990001122';
+  const goneAcc = await login(gonePhone, { name: 'Удаляемый' });
+  ok('delete: аккаунт создан', !!goneAcc.token);
+  const goneDel = await req('/api/me', { method: 'DELETE' }, goneAcc.token);
+  ok('DELETE /api/me -> ok', goneDel.status === 200 && goneDel.body.ok === true);
+  const goneMe = await req('/api/me', {}, goneAcc.token);
+  ok('delete: сессия закрыта', goneMe.status === 401);
+
+  const goneSend = await req('/api/auth/send-code', { method: 'POST', body: JSON.stringify({ phone: gonePhone }) });
+  const goneVerify = await req('/api/auth/verify', {
+    method: 'POST',
+    body: JSON.stringify({ phone: gonePhone, code: goneSend.body.demo_code }),
+  });
+  ok('delete: номер не заблокирован', goneVerify.status === 200 && goneVerify.body.needs_profile === true);
+  ok('delete: сервер сообщает об удалённом аккаунте', goneVerify.body.deleted_account === true);
+  ok('delete: подсказывает прежнее имя', goneVerify.body.suggested_name === 'Удаляемый');
+
+  const goneAgain = await req('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ phone: gonePhone, name: 'Другой человек' }),
+  });
+  ok('delete: повторная регистрация под тем же номером',
+    goneAgain.status === 200 && !!goneAgain.body.token && goneAgain.body.user.name === 'Другой человек');
 
   a.ws.close();
   b.ws.close();

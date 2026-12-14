@@ -38,7 +38,12 @@ process.on('unhandledRejection', (e) => log('unhandledRejection: ' + (e && e.sta
 const DATA_DIR = app.getPath('userData')
 process.env.DATA_FILE = path.join(DATA_DIR, 'maxgram-data.json')
 process.env.UPLOAD_DIR = path.join(DATA_DIR, 'uploads')
-process.env.PORT = '0' // пусть ОС выдаст свободный порт — несколько окон/аккаунтов не конфликтуют
+// Порт фиксированный, а не случайный: браузер хранит токен входа в localStorage,
+// а localStorage привязан к адресу (origin). При случайном порте адрес менялся
+// при каждом запуске, токен не находили и приложение каждый раз просило
+// регистрацию заново. Если порт окажется занят — server.js поднимется на
+// свободном, это единственная ситуация, когда вход придётся пройти повторно.
+process.env.PORT = process.env.PORT || '3700'
 
 // Ключи внешних сервисов в собранном приложении не могут лежать в asar (он только
 // для чтения), поэтому им отведено место рядом с данными. Файл создаётся при первом
