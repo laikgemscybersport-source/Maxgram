@@ -4525,6 +4525,26 @@ textarea {
   background: rgba(240, 165, 0, 0.14);
 }
 
+/* Статус домена рядом с адресом: «работает» либо чего не хватает. */
+.net-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 8px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+
+.net-tag.net-tag-ok {
+  background: rgba(76, 175, 80, 0.18);
+  color: #7ed081;
+}
+
+.net-tag.net-tag-wait {
+  background: rgba(240, 165, 0, 0.18);
+  color: #e8b84b;
+}
+
 /* Блок «развернуть публичный сайт из репозитория» на экране «Доступ по сети». */
 .net-deploy {
   padding: 13px 14px;

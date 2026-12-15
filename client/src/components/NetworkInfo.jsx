@@ -133,6 +133,10 @@ export default function NetworkInfo({ onClose }) {
                 const siteUrl = ps.site?.url || ps.url
                 const siteDomain = ps.site?.domain || ps.host
                 const live = !!ps.site?.live
+                // registered=false — домена нет в DNS: открыть его нельзя, пока
+                // он не зарегистрирован. Это не то же самое, что «домен есть,
+                // но не смотрит на сервер».
+                const missing = ps.site?.registered === false
                 return (
                   <>
                     <div className="hint-line">Публичный сайт</div>
@@ -141,6 +145,9 @@ export default function NetworkInfo({ onClose }) {
                         ? <IconLock width={16} height={16} />
                         : <IconGlobe width={16} height={16} />}
                       <span className="net-url">{siteUrl}</span>
+                      <span className={`net-tag ${live ? 'net-tag-ok' : 'net-tag-wait'}`}>
+                        {live ? (ps.verified ? 'работает' : 'без сертификата') : missing ? 'домен не зарегистрирован' : 'не смотрит на сервер'}
+                      </span>
                       <button className="net-copy" onClick={() => copy(siteUrl)} title="Скопировать">
                         {copied === siteUrl ? <IconCheck width={16} height={16} /> : <IconCopy width={16} height={16} />}
                       </button>
@@ -160,14 +167,9 @@ export default function NetworkInfo({ onClose }) {
                           <b>{siteDomain}</b> — {ps.note}
                           {' '}Доступ открыт через интернет: вход по SMS или Google.
                         </span>
-                      ) : live ? (
-                        <span>
-                          <b>{siteDomain}</b> — {ps.note}
-                        </span>
                       ) : (
                         <span>
                           <b>{siteDomain}</b> — {ps.note}
-                          {' '}Сейчас сервер доступен только из локальной сети.
                         </span>
                       )}
                     </div>

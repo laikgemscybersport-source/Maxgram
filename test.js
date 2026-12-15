@@ -704,6 +704,10 @@ async function login(phone, profile) {
     JSON.stringify(net.body.public_site.site));
   ok('netinfo: public_site.site.url — https',
     String(net.body.public_site.site?.url || '').startsWith('https://'));
+  // Домен проверяется по DNS: на машинах, где maxgram.org не заведён, экран
+  // должен честно писать «домен не зарегистрирован», а не «не смотрит на сервер».
+  ok('netinfo: public_site.site.registered — булево',
+    typeof net.body.public_site.site?.registered === 'boolean');
 
   /* Удаление аккаунта с сохранением номера: номер освобождается и запоминается,
      поэтому под ним можно зарегистрироваться снова — даже как другой человек. */

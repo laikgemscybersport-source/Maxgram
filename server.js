@@ -1508,7 +1508,22 @@ app.get('/api/health', (_req, res) => {
 /* Адреса, по которым этот сервер доступен другим устройствам сети.
    Нужен экрану «Доступ по сети»: именно по https-адресу с этого списка
    открываются камера и микрофон на телефоне или другом ПК. */
-app.get('/api/netinfo', auth, (req, res) => {
+/* Проверка домена через DNS. Нужна, чтобы экран «Доступ по сети» не показывал
+   адрес как рабочий, если домена просто нет: ENOTFOUND означает, что имя не
+   зарегистрировано либо у него нет записей, и открыть его нельзя. */
+const dnsPromises = require('dns').promises;
+async function probeDomain(domain) {
+  if (!domain) return null;
+  try {
+    const addrs = await dnsPromises.lookup(domain, { all: true });
+    return { domain, resolves: true, addresses: (addrs || []).map((a) => a.address) };
+  } catch (e) {
+    const known = ['ENOTFOUND', 'ENODATA', 'EAI_AGAIN', 'ERR_DNS'];
+    return { domain, resolves: false, code: e.code || null, known: known.includes(e.code) };
+  }
+}
+
+app.get('/api/netinfo', auth, async (req, res) => {
   const port = server.address() ? server.address().port : Number(process.env.PORT || 3000);
   const httpsPort = httpsServer && httpsServer.address() ? httpsServer.address().port : null;
   const lan = lanAddresses();
@@ -1536,7 +1551,7 @@ app.get('/api/netinfo', auth, (req, res) => {
        (тогда адрес — https://домен без порта и браузер не ругается) и туннель,
        который доводит этот сервер до интернета. Публичный адрес берём из
        PUBLIC_URL, а если он не задан — из заголовков запроса через прокси. */
-    public_site: (() => {
+    public_site: await (async () => {
       const base = config.publicUrlExplicit ? config.publicUrl : publicOrigin(req);
       const hostOf = (u) => { try { return new URL(u).hostname } catch { return null } };
       const host = base ? hostOf(base) : null;
@@ -1547,6 +1562,11 @@ app.get('/api/netinfo', auth, (req, res) => {
       // Боевой сертификат есть и адрес совпадает с доменом — браузер не ругается.
       const ready = config.https.domain && httpsCertInfo && httpsCertInfo.public;
       const verified = !!ready && host === config.https.domain;
+      // Проверяем домен по DNS: «не существует» и «не смотрит на сервер» —
+      // разные ситуации, и показывать их надо по-разному.
+      const dns = siteDomain ? await probeDomain(siteDomain) : null;
+      const domainLive = !!host && host === siteDomain;
+      const domainRegistered = dns ? dns.resolves : null;
       if (!host && !siteDomain) return null;
       return {
         url: host ? base : siteUrl,
@@ -1554,20 +1574,24 @@ app.get('/api/netinfo', auth, (req, res) => {
         https: host ? base.startsWith('https://') : true,
         verified,
         domain: config.https.domain || null,
-        /* Целевой домен сайта. Пока он не смотрит на этот сервер, адрес выше —
-           локальный или временный; экран показывает домен и что осталось сделать. */
+        /* Целевой домен сайта. registered=false означает, что домена нет в DNS:
+           открыть его нельзя, пока он не зарегистрирован. */
         site: siteDomain ? {
           domain: siteDomain,
           url: siteUrl,
-          live: !!host && host === siteDomain,
+          live: domainLive,
           https: !!host && base.startsWith('https://'),
+          registered: domainRegistered,
+          addresses: (dns && dns.addresses) || [],
         } : null,
         tunnel: !config.publicUrlExplicit,
         note: verified
           ? 'Боевой сертификат установлен — браузер не показывает предупреждение.'
-          : host
-            ? `Домен ${siteDomain || 'сайта'} ещё не смотрит на этот сервер. Направьте его A-записью сюда и выпустите сертификат (README, раздел «HTTPS для своего домена»); тогда адрес будет ${siteUrl || 'без предупреждения'}.`
-            : 'Укажите домен сайта (PUBLIC_DOMAIN) и выпустите для него сертификат.',
+          : domainRegistered === false
+            ? `Домена ${siteDomain} нет в DNS: он либо не зарегистрирован, либо у него нет записей. Зарегистрируйте его у регистратора (или возьмите готовый адрес ниже) — тогда ${siteUrl || 'сайт'} откроется из интернета.`
+            : domainLive
+              ? `Домен ${siteDomain} смотрит на этот сервер. Остался боевой сертификат: выпустите его (README, раздел «HTTPS для своего домена»), и браузер перестанет показывать предупреждение.`
+              : `Домен ${siteDomain} есть, но пока не смотрит на этот сервер. Направьте его A-записью сюда и выпустите сертификат (README, раздел «HTTPS для своего домена»); тогда адрес будет ${siteUrl || 'без предупреждения'}.`,
       };
     })(),
     // Ссылка «развернуть публичный сайт из репозитория»: Render собирает проект
