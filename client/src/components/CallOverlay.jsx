@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Avatar } from './ui.jsx'
+import { startRingtone, stopAllRingtone } from '../ringtone.js'
 import {
   IconPhone,
   IconClose,
@@ -43,6 +44,14 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
     const t = setInterval(() => setSecs((s) => s + 1), 1000)
     return () => clearInterval(t)
   }, [state])
+
+  // Рингтон: звенит, пока вызов не принят/не сброшен. Incoming — звонкий сигнал,
+  // outgoing — гудок набора. Смена состояния или закрытие окна останавливает звук.
+  useEffect(() => {
+    if (state === 'ringing') startRingtone(call.incoming ? 'incoming' : 'outgoing')
+    else stopAllRingtone()
+    return () => stopAllRingtone()
+  }, [state, call.incoming])
 
   const mm = String(Math.floor(secs / 60)).padStart(2, '0')
   const ss = String(secs % 60).padStart(2, '0')

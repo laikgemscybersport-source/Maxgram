@@ -781,8 +781,11 @@ export default function App() {
     api
       .me()
       .then((d) => afterAuth(d.user))
-      .catch(() => {
-        setToken(null)
+      .catch((e) => {
+        // Токен сбрасываем только когда сервер явно сказал «сессии нет» (401).
+        // При сетевой ошибке/недоступном сервере сессия может быть валидной —
+        // стирая токен, мы каждый раз гоняли пользователя повторную регистрацию.
+        if (e && e.status === 401) setToken(null)
         setBooting(false)
       })
   }, [afterAuth])

@@ -2999,7 +2999,7 @@ app.get(/^(?!\/api|\/ws|\/uploads|\/auth).*/, (_req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
+function onHttpUp() {
   // PORT может быть 0 (Electron просит свободный порт) — берём реальный из сокета
   const real = server.address().port;
   const gw = smsGateway();
@@ -3054,7 +3054,23 @@ server.listen(PORT, () => {
     }
   }
   startLocalHttps();
+}
+
+/* Порт фиксирован (3700 в десктопе), чтобы origin не менялся между запусками:
+   localStorage хранит токен входа, а он привязан к адресу. Но если порт всё же
+   занят (висит прежний процесс, другое приложение) — не падаем, а берём свободный.
+   Это редкий случай; в обычном приложении порт стабилен и вход сохраняется. */
+let httpRetried = false;
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE' && !httpRetried) {
+    httpRetried = true;
+    console.log('  Порт ' + PORT + ' занят, HTTP берёт свободный');
+    server.listen(0, onHttpUp);
+    return;
+  }
+  console.log('  HTTP не поднялся: ' + e.message);
 });
+server.listen(PORT, onHttpUp);
 
 // Локальный HTTPS: самоподписанный сертификат на отдельном порту. Нужен, чтобы
 // камера и микрофон работали в домашней сети до появления боевого сертификата.
