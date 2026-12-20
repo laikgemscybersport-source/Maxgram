@@ -36,6 +36,9 @@ export default class CallManager {
     this.micOn = true
     this.camOn = true
     this.dialing = false
+    this.screen = false          // идёт ли сейчас демонстрация экрана
+    this.screenSender = null     // RTCRtpSender видеодорожки экрана
+    this.onScreenChange = null   // колбэк (bool) — чтобы UI знал о смене режима
   }
 
   get supported() {
@@ -157,7 +160,11 @@ export default class CallManager {
       }
 
       case 'reject':
-        this.onError?.(data.reason === 'busy' ? 'Абонент занят' : 'Звонок отклонён')
+        this.onError?.(
+          data.reason === 'busy' ? 'Абонент занят'
+            : data.reason === 'blocked' ? 'Пользователь заблокировал вас'
+            : 'Звонок отклонён'
+        )
         this.teardown('ended')
         break
 
@@ -207,12 +214,97 @@ export default class CallManager {
     return this.camOn
   }
 
+  /* ---------- Демонстрация экрана ----------
+     Экран идёт отдельной видеодорожкой: камера не выключается, а её sender
+     переводится в режим «отключено», чтобы собеседник видел что-то одно.
+     Останавливаем демонстрацию по событию onended — пользователь нажимает
+     «Стоп» в системной панели, и нам нужно вернуть камеру. */
+  async toggleScreen() {
+    if (this.screen) {
+      await this.stopScreen()
+      return false
+    }
+    return this.startScreen()
+  }
+
+  async startScreen() {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.onError?.('Браузер не поддерживает демонстрацию экрана')
+      return false
+    }
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 15, max: 30 } },
+        audio: false,
+      })
+    } catch (e) {
+      if (e.name === 'NotAllowedError') this.onError?.('Демонстрация экрана отменена')
+      else this.onError?.(e.message)
+      return false
+    }
+    const track = stream.getVideoTracks()[0]
+    if (!track) return false
+
+    track.addEventListener('ended', () => { this.stopScreen() })
+
+    if (!this.pc) {
+      // Звонка нет — показывать нечего, освобождаем экран сразу.
+      stream.getTracks().forEach((t) => t.stop())
+      return false
+    }
+
+    // Подменяем видеодорожку: камера остаётся в потоке, но выключена.
+    if (this.screenSender) {
+      await this.screenSender.replaceTrack(track)
+    } else {
+      this.screenSender = this.pc.addTrack(track, stream)
+      // Пересогласуемся, иначе собеседник не получит новый трек.
+      const offer = await this.pc.createOffer()
+      await this.pc.setLocalDescription(offer)
+      this.send({ type: 'call', action: 'offer', call_id: this.callId, to: this.peer?.id, sdp: this.pc.localDescription })
+    }
+    this.local.getVideoTracks().forEach((t) => { t.enabled = false })
+    this.screen = true
+    this.onScreenChange?.(true)
+    return true
+  }
+
+  async stopScreen() {
+    const track = this.screenSender?.track
+    if (this.screenSender) {
+      // Возвращаем камеру на то же место в соединении.
+      const cam = this.local?.getVideoTracks()[0]
+      try { await this.screenSender.replaceTrack(cam || null) } catch { /* пир закрыт */ }
+    }
+    track?.stop()
+    const wasScreen = this.screen
+    this.screenSender = null
+    this.screen = false
+    this.onScreenChange?.(false)
+    this.local?.getVideoTracks().forEach((t) => { t.enabled = this.camOn })
+    // Пересогласуемся только если состав потока реально изменился.
+    if (wasScreen && this.pc && this.peer) {
+      try {
+        const offer = await this.pc.createOffer()
+        await this.pc.setLocalDescription(offer)
+        this.send({ type: 'call', action: 'offer', call_id: this.callId, to: this.peer.id, sdp: this.pc.localDescription })
+      } catch { /* соединение уже закрыто */ }
+    }
+  }
+
   // Сообщаем остальным своим вкладкам, что звонок активен
   announce(state) {
     this.send({ type: 'call', action: state, call_id: this.callId, to: this.peer?.id })
   }
 
   teardown(nextState, note) {
+    // Экран гасим до закрытия соединения: getDisplayMedia держит системный
+    // индикатор записи, и он должен погасить сразу.
+    const track = this.screenSender?.track
+    track?.stop()
+    this.screenSender = null
+    this.screen = false
     this.local?.getTracks().forEach((t) => t.stop())
     try { this.pc?.close() } catch { /* уже закрыт */ }
     this.pc = null
@@ -248,6 +340,8 @@ export class GroupCallManager {
     this.local = null
     this.peers = {}          // userId -> { id, name, pc, remote, polite }
     this.pendingIce = {}     // userId -> [candidate] (до появления RTCPeerConnection)
+    this.screen = false
+    this.screenSender = null
   }
 
   get supported() {
@@ -275,6 +369,7 @@ export class GroupCallManager {
       video: this.video,
       micOn: this.micOn,
       camOn: this.camOn,
+      screen: this.screen,
     })
   }
 
@@ -438,6 +533,79 @@ export class GroupCallManager {
     return this.camOn
   }
 
+  /* ---------- Демонстрация экрана (групповой звонок) ----------
+     Отправляем экран отдельной видеодорожкой всем соединениям mesh. Camera-трек
+     при этом выключается, чтобы участники видели один источник. */
+  async toggleScreen() {
+    if (this.screen) {
+      await this.stopScreen()
+      return false
+    }
+    return this.startScreen()
+  }
+
+  async startScreen() {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.onError?.('Браузер не поддерживает демонстрацию экрана')
+      return false
+    }
+    if (!this.callId) {
+      this.onError?.('Вы не в звонке')
+      return false
+    }
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 15, max: 30 } },
+        audio: false,
+      })
+    } catch (e) {
+      if (e.name === 'NotAllowedError') this.onError?.('Демонстрация экрана отменена')
+      else this.onError?.(e.message)
+      return false
+    }
+    const track = stream.getVideoTracks()[0]
+    if (!track) return false
+    track.addEventListener('ended', () => { this.stopScreen() })
+
+    for (const id of Object.keys(this.peers)) {
+      const pc = this.peers[id].pc
+      if (!pc) continue
+      const existing = pc.getSenders().find((s) => s.track?.kind === 'video' && s !== this.screenSender)
+      // Переиспользуем видеосендер, если он есть, иначе добавляем трек.
+      if (existing && !this.screenSender) this.screenSender = existing
+      pc.addTrack(track, stream)
+    }
+    this.local?.getVideoTracks().forEach((t) => { t.enabled = false })
+    this.screen = true
+    // Состав потока изменился у всех — пересогласуемся со всеми.
+    for (const id of Object.keys(this.peers)) await this.makeOffer(id)
+    this.emit('active')
+    return true
+  }
+
+  async stopScreen() {
+    const track = this.screenSender?.track
+    const wasScreen = this.screen
+    // Убираем трек экрана из всех соединений и возвращаем камеру.
+    for (const id of Object.keys(this.peers)) {
+      const pc = this.peers[id].pc
+      if (!pc) continue
+      const senders = pc.getSenders().filter((s) => s.track === track)
+      for (const s of senders) {
+        try { await pc.removeTrack(s) } catch { /* соединение закрыто */ }
+      }
+    }
+    track?.stop()
+    this.screenSender = null
+    this.screen = false
+    this.local?.getVideoTracks().forEach((t) => { t.enabled = this.camOn })
+    if (wasScreen) {
+      for (const id of Object.keys(this.peers)) await this.makeOffer(id)
+    }
+    this.emit('active')
+  }
+
   leave() {
     if (this.callId) this.send({ type: 'group_call', action: 'leave', call_id: this.callId })
     this.callId = null
@@ -451,6 +619,10 @@ export class GroupCallManager {
       try { this.peers[id].pc?.close() } catch { /* уже закрыт */ }
       delete this.peers[id]
     }
+    // Экран гасим первым: он держит системный индикатор записи.
+    this.screenSender?.track?.stop()
+    this.screenSender = null
+    this.screen = false
     this.local?.getTracks().forEach((t) => t.stop())
     this.local = null
     this.pendingIce = {}

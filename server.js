@@ -92,6 +92,10 @@ const otpCodes = new Map();   // phone -> { code, expires, attempts }
 const oauthStates = new Map();
 const friends = {};           // userId -> [friendId] (двусторонне: у обоих есть запись)
 const friendRequests = {};    // 'from:to' -> { from, to, at } — входящая заявка
+/* Блокировки: userId -> { blocked: Set<userId> }. Заблокированный человек не может
+   писать в личный чат с вами и звонить вам; вы его при этом не видите в списке —
+   он просто не появляется у вас в справочнике как собеседник. */
+const blocks = {};            // userId -> Set<userId>
 /* Удалённые аккаунты: phone -> { phone, name, username, deleted_at }.
    Сам номер здесь не блокируется — под ним можно зарегистрироваться снова
    (в том числе как другой человек). Запись нужна, чтобы при входе по этому
@@ -240,6 +244,18 @@ stories.u1 = [
 const DATA_FILE = process.env.DATA_FILE ? path.resolve(process.env.DATA_FILE) : null;
 const PERSIST_MS = Number(process.env.PERSIST_MS || 4000);
 
+/* ---------- Режим сервера: частный или публичный ----------
+   Частный: сервер слушает только локальную сеть и localhost, демо-вход с кодом на
+   экране разрешён, регистрация без SMS-шлюза. Публичный: доступ из интернета,
+   код на экране запрещён (иначе любой войдёт под чужим номером).
+   По умолчанию берём значение из окружения (config.publicSite), переключённый
+   в интерфейсе режим храним в DATA_FILE и восстанавливаем при старте. */
+let serverModeSetting = config.publicSite ? 'public' : 'private';
+// Признак публичности сайта: явный режим из интерфейса, иначе — эвристика из
+// окружения (PUBLIC_URL, NODE_ENV), как было раньше.
+const siteIsPublic = () =>
+  serverModeSetting === 'public' || (serverModeSetting !== 'private' && !!config.publicSite);
+
 const replaceAll = (target, src) => {
   for (const k of Object.keys(target)) delete target[k];
   Object.assign(target, src || {});
@@ -252,6 +268,10 @@ function persist() {
     saved_at: new Date().toISOString(),
     users, groups, channels, chats, pins, chatSettings, stories, invites, chatEvents,
     friends, friendRequests, deletedPhones,
+    blocks: Object.fromEntries(Object.entries(blocks).map(([uid, set]) => [uid, Array.from(set)])),
+    // Режим сервера («частный»/«публичный») переключается в интерфейсе, поэтому
+    // он часть состояния, а не только переменная окружения.
+    serverMode: serverModeSetting,
     sessions: Array.from(sessions.entries()),
   };
   const tmp = DATA_FILE + '.tmp';
@@ -279,6 +299,8 @@ if (DATA_FILE && fs.existsSync(DATA_FILE)) {
     replaceAll(friends, saved.friends);
     replaceAll(friendRequests, saved.friendRequests);
     replaceAll(deletedPhones, saved.deletedPhones);
+    for (const [uid, list] of Object.entries(saved.blocks || {})) blocks[uid] = new Set(list);
+    if (saved.serverMode === 'public' || saved.serverMode === 'private') serverModeSetting = saved.serverMode;
     sessions.clear();
     for (const [token, uid] of saved.sessions || []) sessions.set(token, uid);
     // просроченные истории убираем сразу, иначе они остались бы «навсегда»
@@ -428,8 +450,6 @@ function broadcastUsers(except) {
   }
 }
 
-const usersSnapshot = (meId) => Object.values(users).map((u) => publicUser(u, meId));
-
 /* ---------- Присутствие: в сети / только что / недавно / невидимка ---------- */
 
 function presenceOf(u) {
@@ -503,6 +523,9 @@ function publicUser(u, meId) {
     // Заявки ищутся по двум конкретным ключам — O(1), без обхода всего реестра.
     request_in: !!meId && u.id !== meId && !!friendRequests[u.id + ':' + meId],
     request_out: !!meId && u.id !== meId && !!friendRequests[meId + ':' + u.id],
+    // Состояние блокировки для зрителя: я заблокировал его, или он заблокировал меня.
+    blocked_by_me: !!meId && blocksOf(meId).has(u.id),
+    blocked_me: blocksMe(u.id, meId),
   };
 }
 
@@ -516,6 +539,33 @@ function privateUser(u) {
     phone_raw: u.phone,
     email: u.email || null,
   };
+}
+
+// Справочник для зрителя: те, кого я заблокировал, и те, кто заблокировал меня,
+// не должны висеть в ленте как потенциальные собеседники.
+function usersSnapshot(meId) {
+  return Object.values(users)
+    .filter((u) => u.id === meId || (!blocksMe(u.id, meId) && !isBlockedByMe(meId, u.id)))
+    .map((u) => publicUser(u, meId));
+}
+
+/* ---------- Блокировка контактов ---------- */
+
+const blocksOf = (userId) => (blocks[userId] || (blocks[userId] = new Set()));
+
+// Заблокирован ли другой для меня (учитываем обе стороны: я мог заблокировать его,
+// он мог заблокировать меня — в обоих случаях диалог мне писать нельзя).
+function isBlockedBy(aId, bId) {
+  if (!aId || !bId || aId === bId) return false;
+  return blocksOf(aId).has(bId) || blocksOf(bId).has(aId);
+}
+
+function blocksMe(aId, meId) {
+  return !!meId && blocksOf(aId).has(meId);
+}
+
+function isBlockedByMe(meId, otherId) {
+  return !!meId && !!otherId && blocksOf(meId).has(otherId);
 }
 
 /* ---------- Настройки чата для пользователя ---------- */
@@ -1173,7 +1223,7 @@ app.post('/api/auth/send-code', async (req, res) => {
   // Демо-вход на публичном сайте — это вход под чужим номером: код видит любой,
   // кто запросил его для этого номера. Поэтому там он закрыт, а не «просто
   // неудобен»: без реального SMS-шлюза сайт честно отказывает.
-  if (config.sms.provider === 'demo' && config.publicSite && !config.allowDemoLogin) {
+  if (config.sms.provider === 'demo' && siteIsPublic() && !config.allowDemoLogin) {
     return res.status(503).json({
       error: 'Вход по SMS на этом сайте не настроен. Администратору: включите реальный SMS-шлюз '
         + '(SMS_PROVIDER=smsgate|smsru|smsaero|twilio) либо Google-вход (GOOGLE_CLIENT_ID/SECRET).',
@@ -1621,9 +1671,37 @@ app.get('/api/auth/providers', (_req, res) => {
     sms_missing: gw.missing,
     // Демо-вход закрыт (публичный сайт без реального шлюза): фронт покажет
     // «вход по SMS не настроен» и предложит Google, вместо формы с кодом.
-    sms_disabled: config.sms.provider === 'demo' && config.publicSite && !config.allowDemoLogin,
-    public_site: config.publicSite,
+    sms_disabled: config.sms.provider === 'demo' && siteIsPublic() && !config.allowDemoLogin,
+    public_site: siteIsPublic(),
+    // Режим сервера: private — только локальная сеть, public — доступен из интернета.
+    server_mode: serverModeSetting,
   });
+});
+
+/* Переключение режима сервера. Меняется в интерфейсе («Профиль → Доступ по сети»)
+   и переживает перезапуск: значение лежит в DATA_FILE. */
+app.get('/api/server-mode', auth, (req, res) => {
+  res.json({
+    mode: serverModeSetting,
+    public_site: siteIsPublic(),
+    can_change: true,
+    // Частный режим не блокирует локальные адреса — он просто не даёт войти
+    // снаружи, поэтому описываем разницу коротко.
+    hint: serverModeSetting === 'public'
+      ? 'Сервер публичный: доступ из интернета, вход по коду на экране закрыт.'
+      : 'Сервер частный: доступен только из локальной сети и с этого компьютера.',
+  });
+});
+
+app.put('/api/server-mode', auth, (req, res) => {
+  const mode = String(req.body?.mode || '').toLowerCase();
+  if (mode !== 'public' && mode !== 'private') {
+    return res.status(400).json({ error: 'Режим должен быть private или public' });
+  }
+  serverModeSetting = mode;
+  persist();
+  console.log('  Режим сервера: ' + mode);
+  res.json({ ok: true, mode: serverModeSetting, public_site: siteIsPublic() });
 });
 
 // Адрес этого сервера глазами браузера. PUBLIC_URL задаёт его жёстко (продакшен),
@@ -1765,6 +1843,14 @@ app.post('/api/messages', auth, (req, res) => {
 
   const type = ['text','photo','video','file','audio','voice','location','contact','event','circle','call'].includes(kind) ? kind : 'text';
   const text = typeof content === 'string' ? content.trim().slice(0, 4000) : '';
+
+  // В личный диалог заблокировать не пустим: ни писать, ни звонить.
+  if (chat_key.startsWith('p:')) {
+    const other = chat_key.slice(2).split(',').find((i) => i !== req.userId);
+    if (other && isBlockedBy(req.userId, other)) {
+      return res.status(403).json({ error: 'Вы не можете писать этому пользователю' });
+    }
+  }
 
   if (type === 'text' && !text) return res.status(400).json({ error: 'Пустое сообщение' });
   // Звонок обслуживается только текстом-описанием, вложения у него нет
@@ -2372,7 +2458,44 @@ app.delete('/api/friends/:id', auth, (req, res) => {
   res.json({ ok: true });
 });
 
-// Получить входящие заявки
+/* ---------- Блокировка контактов ----------
+   Заблокировать можно любого, кроме себя. Блокировка не удаляет историю:
+   диалог остаётся, но заблокированный человек не может писать мне и звонить. */
+app.post('/api/blocks/:id', auth, (req, res) => {
+  const otherId = req.params.id;
+  if (!otherId) return res.status(400).json({ error: 'Не указан контакт' });
+  if (otherId === req.userId) return res.status(400).json({ error: 'Нельзя заблокировать себя' });
+  if (!users[otherId]) return res.status(404).json({ error: 'Пользователь не найден' });
+  blocksOf(req.userId).add(otherId);
+  // Блокировка снимает дружбу и отзывает заявки в обе стороны — иначе заблокированный
+  // остался бы в друзьях и мог писать.
+  if (friends[req.userId]) friends[req.userId] = friends[req.userId].filter((f) => f !== otherId);
+  if (friends[otherId]) friends[otherId] = friends[otherId].filter((f) => f !== req.userId);
+  for (const k of Object.keys(friendRequests)) {
+    const r = friendRequests[k];
+    if ((r.from === req.userId && r.to === otherId) || (r.from === otherId && r.to === req.userId)) {
+      delete friendRequests[k];
+    }
+  }
+  broadcastUsers();
+  persist();
+  res.json({ ok: true, blocked: otherId });
+});
+
+app.delete('/api/blocks/:id', auth, (req, res) => {
+  const otherId = req.params.id;
+  blocksOf(req.userId).delete(otherId);
+  broadcastUsers();
+  persist();
+  res.json({ ok: true, blocked: otherId });
+});
+
+app.get('/api/blocks', auth, (req, res) => {
+  const list = Array.from(blocksOf(req.userId))
+    .filter((id) => users[id])
+    .map((id) => publicUser(users[id], req.userId));
+  res.json({ blocks: list });
+});
 app.get('/api/friends/requests/incoming', auth, (req, res) => {
   const requests = Object.values(friendRequests)
     .filter((data) => data.to === req.userId)
@@ -2838,6 +2961,12 @@ function handleSocket(ws, req) {
       case 'call': {
         const to = data.to;
         if (!to || !users[to]) break;
+        // Заблокированный не может позвонить:offer отклоняется сразу,
+        // чтобы у звонящего не висели гудки в пустоту.
+        if (isBlockedBy(userId, to)) {
+          send(userId, { type: 'call', action: 'reject', call_id: data.call_id, to, reason: 'blocked' });
+          break;
+        }
         const relay = {
           type: 'call',
           action: data.action,           // offer | answer | ice | reject | ended | ringing

@@ -303,6 +303,8 @@ export default function App() {
       onError: (msg) => toast(msg),
     })
     callRef.current = cm
+    // Менеджер сам гасит экран (системная кнопка «Стоп») — синхронизируем карточку.
+    cm.onScreenChange = (on) => applyCall({ ...callInfoRef.current, screenOn: on })
     return () => {
       try { cm.teardown('ended') } catch { /* уже закрыт */ }
     }
@@ -426,6 +428,16 @@ export default function App() {
 
   const toggleMic = () => applyCall({ ...callInfoRef.current, micOn: callRef.current?.toggleMic() })
   const toggleCam = () => applyCall({ ...callInfoRef.current, camOn: callRef.current?.toggleCam() })
+
+  // Демонстрация экрана: состояние приходит из менеджера (кнопка «Стоп» в системной
+  // панели тоже его гасит), поэтому обновляем карточку звонка по факту, а не по
+  // возвращаемому значению.
+  const toggleScreenShare = async () => {
+    const cm = callRef.current
+    if (!cm) return
+    await cm.toggleScreen()
+    applyCall({ ...callInfoRef.current, screenOn: !!cm.screen })
+  }
 
   const switchCamera = () => {
     const track = callRef.current?.local?.getVideoTracks()[0]
@@ -570,6 +582,16 @@ export default function App() {
     if (!gcm) return
     const on = gcm.toggleCam()
     setGroupCall((prev) => prev ? { ...prev, camOn: on } : prev)
+  }, [])
+
+  // Демонстрация экрана в групповом звонке: состояние уже приходит в onState
+  // (поле screen), поэтому достаточно запустить/остановить и обновить locally.
+  const handleToggleGcScreen = useCallback(async () => {
+    const gcm = gcRef.current
+    if (!gcm) return
+    await gcm.toggleScreen()
+    // Состояние прилетает из onState менеджера, обновляем только локально для кнопки.
+    setGroupCall((prev) => prev ? { ...prev, screen: !!gcm.screen } : prev)
   }, [])
 
   /* ==================== ДАННЫЕ ==================== */
@@ -925,6 +947,22 @@ export default function App() {
       setDirectory(await api.getUsers())
     } catch (e) {
       toast(e.message || 'Не удалось удалить')
+    }
+  }, [toast])
+
+  /* Блокировка: сервер снимает дружбу и заявки сам, поэтому после ответа достаточно
+     обновить справочник — заблокированный человек из него исчезает. */
+  const blockUser = useCallback(async (u) => {
+    try {
+      const blocked = !!u.blocked_by_me
+      if (blocked) await api.unblockUser(u.id)
+      else await api.blockUser(u.id)
+      toast(blocked ? 'Контакт разблокирован' : 'Контакт заблокирован')
+      setDirectory(await api.getUsers())
+      setPeerProfile(null)
+      setProfilePeer(false)
+    } catch (e) {
+      toast(e.message || 'Не удалось изменить блокировку')
     }
   }, [toast])
 
@@ -1715,6 +1753,7 @@ export default function App() {
             onMessage={() => (standalone ? openDirectWith(shown) : setProfilePeer(false))}
             onAddFriend={standalone && plain ? addFriend : undefined}
             onRemoveFriend={standalone && plain && shown.is_friend ? removeFriend : undefined}
+            onBlock={standalone && plain ? blockUser : undefined}
             onManage={!standalone && (isGroup || isChannel) && activeChat?.is_admin
               ? () => { setProfilePeer(false); setCommunityOpen(true) } : undefined}
             onLeave={!standalone && (isGroup || isChannel) && !activeChat?.is_owner && activeChat?.subscribed !== false
@@ -1843,6 +1882,8 @@ export default function App() {
           camOn={groupCall.camOn !== false}
           onToggleMic={handleToggleGcMic}
           onToggleCam={handleToggleGcCam}
+          onToggleScreen={handleToggleGcScreen}
+          screenOn={!!groupCall.screen}
           onLeave={handleLeaveGroupCall}
         />
       )}
@@ -1855,12 +1896,14 @@ export default function App() {
           peer={call.peer}
           micOn={call.micOn}
           camOn={call.camOn}
+          screenOn={!!call.screenOn}
           onAccept={acceptCall}
           onReject={rejectCall}
           onHangup={hangupCall}
           onToggleMic={toggleMic}
           onToggleCam={toggleCam}
           onSwitchCamera={switchCamera}
+          onToggleScreen={toggleScreenShare}
         />
       )}
 

@@ -10,11 +10,12 @@ import {
   IconVideoOff,
   IconSwitchCamera,
   IconHeadphones,
+  IconScreenShare,
 } from './Icons.jsx'
 import { DevicePicker, useDeviceList, micId, speakerId, camId, setMicId, setSpeakerId, setCamId, applySink } from './DeviceSelector.jsx'
 
 // Полноэкранное окно звонка.
-export default function CallOverlay({ call, video, state, peer, micOn, camOn, onAccept, onReject, onHangup, onToggleMic, onToggleCam, onSwitchCamera, note }) {
+export default function CallOverlay({ call, video, state, peer, micOn, camOn, onAccept, onReject, onHangup, onToggleMic, onToggleCam, onSwitchCamera, onToggleScreen, screenOn, note }) {
   const remoteRef = useRef(null)
   const localRef = useRef(null)
   const [secs, setSecs] = useState(0)
@@ -81,6 +82,8 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
       </div>
 
       {note && <div className="call-note">{note}</div>}
+
+      {screenOn && <div className="call-note call-note-screen">Вы демонстрируете экран</div>}
 
       <div className="call-controls">
         {state === 'ringing' && call.incoming ? (
@@ -151,6 +154,15 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
                 </button>
               </>
             )}
+
+            {/* Демонстрация экрана: доступна и без видео — экран идёт отдельной дорожкой */}
+            <button
+              className={`call-btn ${screenOn ? 'on' : ''}`}
+              onClick={onToggleScreen}
+              title={screenOn ? 'Остановить демонстрацию' : 'Показать экран'}
+            >
+              <IconScreenShare width={24} height={24} />
+            </button>
 
             <button className="call-btn reject" onClick={onHangup} title="Завершить">
               <IconPhone width={24} height={24} style={{ transform: 'rotate(135deg)' }} />

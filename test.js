@@ -735,6 +735,75 @@ async function login(phone, profile) {
   ok('delete: повторная регистрация под тем же номером',
     goneAgain.status === 200 && !!goneAgain.body.token && goneAgain.body.user.name === 'Другой человек');
 
+  /* Блокировка контакта: заблокированный не пишет и не звонит, после
+     разблокировки связь возвращается, а сам контакт пропадает из справочника. */
+  const blkA = await login('+79990005501', { name: 'Блокировщик', username: 'blockA' + String(Date.now()).slice(-6) });
+  const blkB = await login('+79990005502', { name: 'Заблокированный', username: 'blockB' + String(Date.now()).slice(-6) });
+  ok('block: оба аккаунта созданы', !!blkA.token && !!blkB.token);
+  const pkey = 'p:' + [blkA.user.id, blkB.user.id].sort().join(',');
+  const beforeBlock = await req('/api/messages', {
+    method: 'POST', body: JSON.stringify({ chat_key: pkey, content: 'до блокировки' }),
+  }, blkB.token);
+  ok('block: до блокировки сообщение проходит', beforeBlock.status === 200);
+
+  const blockRes = await req('/api/blocks/' + blkB.user.id, { method: 'POST', body: '{}' }, blkA.token);
+  ok('block: заблокировать контакт', blockRes.status === 200 && blockRes.body.ok === true);
+  const blockSelf = await req('/api/blocks/' + blkA.user.id, { method: 'POST', body: '{}' }, blkA.token);
+  ok('block: себя заблокировать нельзя', blockSelf.status === 400);
+
+  const afterBlock = await req('/api/messages', {
+    method: 'POST', body: JSON.stringify({ chat_key: pkey, content: 'после блокировки' }),
+  }, blkB.token);
+  ok('block: заблокированный не пишет', afterBlock.status === 403);
+  const backBlock = await req('/api/messages', {
+    method: 'POST', body: JSON.stringify({ chat_key: pkey, content: 'навстречу' }),
+  }, blkA.token);
+  ok('block: и блокировщик не пишет', backBlock.status === 403);
+
+  const usersForA = await req('/api/users', {}, blkA.token);
+  ok('block: заблокированный пропал из справочника',
+    usersForA.status === 200 && !usersForA.body.some((u) => u.id === blkB.user.id));
+  const blocksList = await req('/api/blocks', {}, blkA.token);
+  ok('blocks: список блокировок', blocksList.status === 200 && blocksList.body.blocks.some((u) => u.id === blkB.user.id));
+  const blockedProfile = blocksList.body.blocks.find((u) => u.id === blkB.user.id);
+  ok('block: профиль помечен blocked_by_me', !!blockedProfile && blockedProfile.blocked_by_me === true);
+
+  // Заблокированный скрыт и из справочника второй стороны: тот не видит, кому не может писать.
+  const allForB = await req('/api/users', {}, blkB.token);
+  ok('block: скрыт из справочника второй стороны',
+    allForB.status === 200 && !allForB.body.some((u) => u.id === blkA.user.id));
+
+  const sockB = await openSocket(blkB.token);
+  sockB.ws.send(JSON.stringify({
+    type: 'call', action: 'offer', call_id: 'blk-call-1', to: blkA.user.id, chat_key: pkey, sdp: { type: 'offer', sdp: 'x' },
+  }));
+  const blockedCall = await findEvent(sockB.events, 'call', (e) => e.action === 'reject' && e.call_id === 'blk-call-1');
+  ok('block: звонок заблокированного отклонён', !!blockedCall && blockedCall.reason === 'blocked');
+  sockB.ws.close();
+
+  const unblockRes = await req('/api/blocks/' + blkB.user.id, { method: 'DELETE' }, blkA.token);
+  ok('block: разблокировать контакт', unblockRes.status === 200 && unblockRes.body.ok === true);
+  const afterUnblock = await req('/api/messages', {
+    method: 'POST', body: JSON.stringify({ chat_key: pkey, content: 'после разблокировки' }),
+  }, blkB.token);
+  ok('block: после разблокировки сообщение проходит', afterUnblock.status === 200);
+
+  /* Режим сервера: частный (локальная сеть) / публичный (интернет). */
+  const sm0 = await req('/api/server-mode', {}, blkA.token);
+  ok('server-mode: по умолчанию частный', sm0.status === 200 && sm0.body.mode === 'private');
+  const smNoAuth = await req('/api/server-mode');
+  ok('server-mode: без входа 401', smNoAuth.status === 401);
+  const smBad = await req('/api/server-mode', { method: 'PUT', body: JSON.stringify({ mode: 'invalid' }) }, blkA.token);
+  ok('server-mode: неверный режим отклонён', smBad.status === 400);
+  const smPub = await req('/api/server-mode', { method: 'PUT', body: JSON.stringify({ mode: 'public' }) }, blkA.token);
+  ok('server-mode: переключение в публичный', smPub.status === 200 && smPub.body.mode === 'public');
+  const provPub = await req('/api/auth/providers');
+  ok('server-mode: публичный закрывает демо-вход', provPub.body.sms_disabled === true && provPub.body.public_site === true);
+  const smPriv = await req('/api/server-mode', { method: 'PUT', body: JSON.stringify({ mode: 'private' }) }, blkA.token);
+  ok('server-mode: возврат в частный', smPriv.status === 200 && smPriv.body.mode === 'private');
+  const provPriv = await req('/api/auth/providers');
+  ok('server-mode: частный открывает демо-вход', provPriv.body.sms_disabled === false);
+
   a.ws.close();
   b.ws.close();
   cu6.ws.close();

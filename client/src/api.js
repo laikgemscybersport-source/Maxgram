@@ -212,6 +212,15 @@ export const api = {
   removeFriend: (friendId) => request(`/friends/${friendId}`, { method: 'DELETE' }),
   incomingRequests: () => request('/friends/requests/incoming'),
   outgoingRequests: () => request('/friends/requests/outgoing'),
+
+  // ---------- Режим сервера ----------
+  getServerMode: () => request('/server-mode'),
+  setServerMode: (mode) => request('/server-mode', { method: 'PUT', body: JSON.stringify({ mode }) }),
+
+  // ---------- Блокировка ----------
+  getBlocks: () => request('/blocks'),
+  blockUser: (userId) => request(`/blocks/${userId}`, { method: 'POST', body: '{}' }),
+  unblockUser: (userId) => request(`/blocks/${userId}`, { method: 'DELETE' }),
 };
 
 export function connectSocket(onEvent) {

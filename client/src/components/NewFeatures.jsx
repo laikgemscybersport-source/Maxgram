@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { api } from '../api'
 import { copyText } from '../clipboard'
 import { Avatar } from './ui.jsx'
-import { IconArrowLeft, IconLink, IconPlus, IconPhoneGroup, IconMic, IconVideo, IconHeadphones } from './Icons.jsx'
+import { IconArrowLeft, IconLink, IconPlus, IconPhoneGroup, IconMic, IconVideo, IconHeadphones, IconScreenShare } from './Icons.jsx'
 import {
   DevicePicker, useDeviceList, micId, speakerId, camId,
   setMicId, setSpeakerId, setCamId, deviceName, applySink,
@@ -351,7 +351,7 @@ function GcTile({ id, name, stream, muted, video, self, speakers }) {
 }
 
 /* ==================== ГРУППОВОЙ ЗВОНОК: оверлей ==================== */
-export function GroupCallOverlay({ gc, chat, micOn, camOn, onToggleMic, onToggleCam, onLeave }) {
+export function GroupCallOverlay({ gc, chat, micOn, camOn, onToggleMic, onToggleCam, onToggleScreen, onLeave }) {
   const video = !!gc.video
   const title = chat?.user?.name || 'Групповой звонок'
   const total = 1 + (gc.peers?.length || 0)
@@ -436,6 +436,10 @@ export function GroupCallOverlay({ gc, chat, micOn, camOn, onToggleMic, onToggle
             />
           </div>
         )}
+
+        <button className={`call-btn ${gc.screen ? 'on' : ''}`} onClick={onToggleScreen} title={gc.screen ? 'Остановить демонстрацию' : 'Показать экран'}>
+          <IconScreenShare width={24} height={24} />
+        </button>
 
         <button className="call-btn reject" onClick={onLeave} title="Покинуть звонок">
           <IconPhoneGroup width={24} height={24} style={{ transform: 'rotate(135deg)' }} />

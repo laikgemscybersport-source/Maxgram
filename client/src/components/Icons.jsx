@@ -483,3 +483,22 @@ export const IconHeadphones = (p) => (
     <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
   </svg>
 )
+
+// Заблокировать контакт: перечёркнутый круг.
+export const IconBlock = (p) => (
+  <svg {...base} {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <line x1="5.6" y1="5.6" x2="18.4" y2="18.4" />
+  </svg>
+)
+
+// Демонстрация экрана: монитор со стрелкой вверх.
+export const IconScreenShare = (p) => (
+  <svg {...base} {...p}>
+    <rect x="2" y="4" width="20" height="13" rx="2" />
+    <path d="M8 21h8" />
+    <path d="M12 17v4" />
+    <path d="M12 13V8" />
+    <path d="M9.5 10.5 12 8l2.5 2.5" />
+  </svg>
+)

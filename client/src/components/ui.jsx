@@ -8,7 +8,7 @@ import {
   IconSelect, IconMega, IconEye, IconEyeOff, IconMoon2, IconBellOff, IconWallpaper,
   IconExport, IconBroom, IconPlus, IconLock, IconGlobe, IconStory, IconCheckCircle,
   IconPencil2, IconDownload, IconPlay, IconPause, IconPhoto,
-  IconHistory, IconPhoneGroup, IconSettings,
+  IconHistory, IconPhoneGroup, IconSettings, IconBlock,
 } from './Icons.jsx'
 import { AudioBubble, MediaBubble, FileBubble, LocationBubble, ContactBubble, EventBubble, CallBubble } from './MediaMessage.jsx'
 
@@ -923,7 +923,7 @@ const PRESENCE_OPTIONS = [
   { k: 'invisible', label: 'Невидимка', hint: 'Никто не увидит ваш статус и время последнего входа', icon: <IconEyeOff width={20} height={20} /> },
 ]
 
-export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar, onCall, onVideo, onMessage, onFavorites, onManage, onLeave, onNet, onAddFriend, onRemoveFriend, onLogout, onDeleteAccount }) {
+export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar, onCall, onVideo, onMessage, onFavorites, onManage, onLeave, onNet, onAddFriend, onRemoveFriend, onLogout, onDeleteAccount, onBlock }) {
   const [edit, setEdit] = useState(false)
   const [form, setForm] = useState({ name: peer?.name || '', prefix: peer?.prefix || '', username: peer?.username || '', bio: peer?.bio || '' })
   const [privacy, setPrivacy] = useState(peer?.privacy || 'visible')
@@ -1081,6 +1081,19 @@ export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar
                       <button className="link-btn" onClick={() => onRemoveFriend(peer)}>Удалить</button>
                     )}
                   </div>
+                )}
+                {/* Блокировка: сервер отдаёт blocked_by_me / blocked_me, поэтому кнопка
+                    сразу показывает нужное действие и не предлагает невозможного. */}
+                {onBlock && peer.blocked_by_me && (
+                  <div className="profile-friend note blocked">
+                    <IconBlock width={16} height={16} /> Заблокирован
+                    <button className="link-btn" onClick={() => onBlock(peer)}>Разблокировать</button>
+                  </div>
+                )}
+                {onBlock && !peer.blocked_by_me && (
+                  <button className="profile-block" onClick={() => onBlock(peer)}>
+                    <IconBlock width={18} height={18} /> Заблокировать
+                  </button>
                 )}
                 <div className="profile-actions">
                   <button onClick={onMessage}><IconEdit width={18} height={18} /> Написать</button>

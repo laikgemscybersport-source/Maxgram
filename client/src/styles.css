@@ -1412,6 +1412,28 @@ textarea {
   text-decoration: underline;
 }
 
+/* Блокировка контакта: тихая кнопка под «Добавить в друзья», статус — серой плашкой. */
+.profile-block {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 4px 12px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.profile-block:hover { color: var(--danger, #e5484d); }
+
+.profile-friend.note.blocked {
+  color: var(--danger, #e5484d);
+  justify-content: center;
+}
+
 .profile-actions button {
   display: flex;
   flex-direction: column;
@@ -2342,6 +2364,11 @@ textarea {
   text-align: center;
 }
 
+/* Инфо-плашка «вы демонстрируете экран» — не тревожная, поэтому нейтральная. */
+.call-note-screen {
+  background: rgba(255, 255, 255, 0.14);
+}
+
 .call-controls {
   position: relative;
   z-index: 2;
@@ -2389,6 +2416,12 @@ textarea {
 .call-btn.off {
   background: #fff;
   color: #17212b;
+}
+
+/* Активная демонстрация экрана — кнопка подсвечена, чтобы было видно режим. */
+.call-btn.on {
+  background: var(--accent);
+  color: #fff;
 }
 
 /* ==================== LIGHTBOX ==================== */
@@ -4544,6 +4577,36 @@ textarea {
   background: rgba(240, 165, 0, 0.18);
   color: #e8b84b;
 }
+
+/* Переключатель режима сервера: частный / публичный. */
+.net-mode {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.net-mode-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  justify-content: center;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.net-mode-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.net-mode-btn:disabled { cursor: default; opacity: 0.85; }
 
 /* Блок «развернуть публичный сайт из репозитория» на экране «Доступ по сети». */
 .net-deploy {

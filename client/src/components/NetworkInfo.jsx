@@ -19,14 +19,34 @@ export default function NetworkInfo({ onClose }) {
   const [info, setInfo] = useState(null)
   const [err, setErr] = useState('')
   const [copied, setCopied] = useState('')
+  // Режим сервера: private (только локальная сеть) или public (доступ из интернета).
+  const [mode, setMode] = useState(null)
+  const [modeBusy, setModeBusy] = useState(false)
 
   useEffect(() => {
     let alive = true
     api.netinfo()
       .then((data) => { if (alive) setInfo(data) })
       .catch((e) => { if (alive) setErr(e.message || 'Не удалось получить адреса') })
+    api.getServerMode()
+      .then((data) => { if (alive) setMode(data.mode) })
+      .catch(() => { if (alive) setMode('private') })
     return () => { alive = false }
   }, [])
+
+  const changeMode = async (next) => {
+    if (!next || next === mode || modeBusy) return
+    setModeBusy(true)
+    try {
+      const res = await api.setServerMode(next)
+      setMode(res.mode)
+      setErr('')
+    } catch (e) {
+      setErr(e.message || 'Не удалось переключить режим')
+    } finally {
+      setModeBusy(false)
+    }
+  }
 
   const copy = async (url) => {
     if (await copyText(url)) {
@@ -57,6 +77,35 @@ export default function NetworkInfo({ onClose }) {
 
           {err && <div className="auth-error">{err}</div>}
           {!info && !err && <div className="net-loading">Собираю адреса…</div>}
+
+          {/* Режим сервера. Частный — только локальная сеть; публичный — доступ из
+              интернета, и тогда вход по коду на экране закрыт. */}
+          {mode && (
+            <>
+              <div className="hint-line">Режим сервера</div>
+              <div className="net-mode">
+                <button
+                  className={`net-mode-btn ${mode === 'private' ? 'active' : ''}`}
+                  disabled={modeBusy || mode === 'private'}
+                  onClick={() => changeMode('private')}
+                >
+                  <IconLock width={16} height={16} /> Частный
+                </button>
+                <button
+                  className={`net-mode-btn ${mode === 'public' ? 'active' : ''}`}
+                  disabled={modeBusy || mode === 'public'}
+                  onClick={() => changeMode('public')}
+                >
+                  <IconGlobe width={16} height={16} /> Публичный
+                </button>
+              </div>
+              <div className="net-note">
+                {mode === 'public'
+                  ? 'Публичный: сервер доступен из интернета. Демо-вход с кодом на экране закрыт — нужен реальный SMS-шлюз или Google.'
+                  : 'Частный: сервер доступен только из локальной сети и с этого компьютера. Код для входа показывается на экране.'}
+              </div>
+            </>
+          )}
 
           {info && (
             <>
