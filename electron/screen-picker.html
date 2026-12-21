@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>Демонстрация экрана</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 18px;
+    background: #17212b;
+    color: #f5f5f5;
+    font: 14px/1.4 system-ui, "Segoe UI", sans-serif;
+  }
+  h1 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
+  p.lead { margin: 0 0 14px; color: #a2b5c6; font-size: 13px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 12px;
+  }
+  .item {
+    border: 2px solid transparent;
+    border-radius: 12px;
+    background: #232e3c;
+    padding: 8px;
+    cursor: pointer;
+    text-align: left;
+    color: inherit;
+    font: inherit;
+  }
+  .item:hover { border-color: #2b88d8; }
+  .item:focus-visible { outline: 2px solid #2b88d8; outline-offset: 2px; }
+  .thumb {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 8px;
+    background: #0e1621;
+    display: block;
+  }
+  .name {
+    margin-top: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kind { margin-top: 2px; font-size: 11.5px; color: #8fa3b5; }
+  .empty { color: #a2b5c6; font-size: 13px; padding: 20px 0; }
+  .foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  button.ghost {
+    padding: 9px 16px;
+    border-radius: 10px;
+    border: 0;
+    background: #2b5278;
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <h1>Что показать?</h1>
+  <p class="lead">Выберите экран или окно. Собеседник увидит только его.</p>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>Источники не найдены.</div>
+  <div class="foot">
+    <button class="ghost" id="cancel">Отмена</button>
+  </div>
+
+<script>
+  const grid = document.getElementById('grid')
+  const empty = document.getElementById('empty')
+
+  const finish = async (id) => {
+    try { await window.screenPicker.choose(id) } catch { /* окно уже закрыто */ }
+  }
+  const cancel = async () => {
+    try { await window.screenPicker.cancel() } catch { /* окно уже закрыто */ }
+  }
+
+  document.getElementById('cancel').addEventListener('click', cancel)
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') cancel() })
+
+  const render = (list) => {
+    grid.textContent = ''
+    if (!list.length) { empty.hidden = false; return }
+    for (const s of list) {
+      const btn = document.createElement('button')
+      btn.className = 'item'
+      btn.type = 'button'
+
+      const img = document.createElement('img')
+      img.className = 'thumb'
+      img.alt = s.name
+      if (s.thumbnail) img.src = s.thumbnail
+      btn.appendChild(img)
+
+      const name = document.createElement('div')
+      name.className = 'name'
+      name.textContent = s.name
+      btn.appendChild(name)
+
+      const kind = document.createElement('div')
+      kind.className = 'kind'
+      kind.textContent = s.kind === 'screen' ? 'Весь экран' : 'Отдельное окно'
+      btn.appendChild(kind)
+
+      btn.addEventListener('click', () => finish(s.id))
+      grid.appendChild(btn)
+    }
+  }
+
+  window.screenPicker.sources()
+    .then(render)
+    .catch(() => { empty.hidden = false })
+</script>
+</body>
+</html>

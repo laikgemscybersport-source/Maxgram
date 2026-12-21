@@ -6,7 +6,7 @@
  * профиля Windows (%APPDATA%\maxgram), поэтому переписка не теряется после
  * закрытия программы, а обычный веб-сервер на :3000 остаётся нетронутым.
  */
-const { app, BrowserWindow, shell, session, Menu } = require('electron')
+const { app, BrowserWindow, shell, session, Menu, ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 
@@ -141,6 +141,99 @@ module.exports = {
 let win = null
 let server = null
 
+/* ---------- Демонстрация экрана ----------
+   Браузер сам показывает диалог «что показать», Electron — нет: без обработчика
+   getDisplayMedia просто отклоняется. Поэтому источник выбирает отдельное окно
+   со списком экранов и окон (electron/screen-picker.html), а здесь мы отдаём
+   этот выбор обратно в setDisplayMediaRequestHandler. */
+let pickerWin = null
+let pendingCapture = null   // { resolve } — обещание выбора для текущего запроса
+let lastSources = []        // кэш: по id из окна нужен объект DesktopCapturerSource
+
+// Список источников для окна выбора. Превью уменьшено: большие dataURL
+// замедляют отрисовку списка, а в сетке они всё равно крошечные.
+async function screenSources() {
+  const { desktopCapturer } = require('electron')
+  const list = await desktopCapturer.getSources({
+    types: ['screen', 'window'],
+    thumbnailSize: { width: 320, height: 180 },
+    fetchWindowIcons: true,
+  })
+  lastSources = list
+  return list.map((s) => ({
+    id: s.id,
+    name: s.name,
+    kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+    thumbnail: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
+  }))
+}
+
+function openScreenPicker(parent) {
+  if (pickerWin) {
+    // Повторный запрос при уже открытом окне — просто показываем его.
+    pickerWin.focus()
+    return new Promise((resolve) => { pendingCapture = { resolve } })
+  }
+  return new Promise((resolve) => {
+    pendingCapture = { resolve }
+    pickerWin = new BrowserWindow({
+      width: 720,
+      height: 520,
+      minWidth: 560,
+      minHeight: 380,
+      parent: parent && !parent.isDestroyed() ? parent : undefined,
+      modal: !!(parent && !parent.isDestroyed()),
+      backgroundColor: '#17212b',
+      autoHideMenuBar: true,
+      resizable: true,
+      title: 'Демонстрация экрана',
+      icon: path.join(__dirname, 'build', 'icon.ico'),
+      webPreferences: {
+        preload: path.join(__dirname, 'screen-picker-preload.js'),
+        spellcheck: false,
+      },
+    })
+    // Ответ приходит из окна выбора: id источника либо отмена. Слушатели снимаем
+    // в done, иначе каждый следующий запрос навешивал бы ещё одну пару.
+    const onChoose = (_e, id) => done(id || null)
+    const onCancel = () => done(null)
+    function done(value) {
+      const cb = pendingCapture
+      pendingCapture = null
+      ipcMain.off('screen-choose', onChoose)
+      ipcMain.off('screen-cancel', onCancel)
+      if (pickerWin && !pickerWin.isDestroyed()) pickerWin.close()
+      pickerWin = null
+      if (cb) cb.resolve(value)
+    }
+    ipcMain.once('screen-choose', onChoose)
+    ipcMain.once('screen-cancel', onCancel)
+    pickerWin.on('closed', () => {
+      pickerWin = null
+      // Окно закрыли крестиком — считаем это отменой, иначе запрос висит вечно.
+      if (pendingCapture) done(null)
+    })
+    pickerWin.loadFile(path.join(__dirname, 'screen-picker.html')).catch((e) => {
+      log('не удалось открыть выбор экрана: ' + e.message)
+      done(null)
+    })
+  })
+}
+
+// Захват экрана: показываем окно выбора и отдаём выбранный источник в звонок.
+function requestScreenCapture(parent) {
+  return openScreenPicker(parent).then((id) => {
+    if (!id) return null
+    const source = lastSources.find((s) => s.id === id) || null
+    if (!source) {
+      log('выбранный источник пропал: ' + id)
+      return null
+    }
+    log('демонстрация: ' + source.name)
+    return source
+  })
+}
+
 const startServer = () =>
   new Promise((resolve, reject) => {
     try {
@@ -162,6 +255,18 @@ async function createWindow() {
     ['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications', 'geolocation'].includes(permission))
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
     cb(['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications', 'geolocation'].includes(permission))
+  })
+
+  // getDisplayMedia: без этого обработчика демонстрация экрана в приложении
+  // отклоняется сразу — Electron не показывает свой диалог выбора источника.
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    requestScreenCapture(win).then(
+      (source) => callback(source ? { video: source } : null),
+      (e) => {
+        log('ошибка выбора экрана: ' + (e && e.message ? e.message : e))
+        callback(null)
+      }
+    )
   })
 
   win = new BrowserWindow({
@@ -203,6 +308,12 @@ if (!app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', () => {
   if (win) win.isMinimized() ? win.restore() : win.focus()
 })
+
+// Запросы окна выбора экрана: список источников (invoke) и ответ пользователя.
+ipcMain.handle('screen-sources', () => screenSources().catch((e) => {
+  log('не удалось получить источники экрана: ' + (e && e.message ? e.message : e))
+  return []
+}))
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
