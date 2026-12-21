@@ -176,13 +176,16 @@ function openScreenPicker(parent) {
   }
   return new Promise((resolve) => {
     pendingCapture = { resolve }
+    const modalParent = parent && !parent.isDestroyed() ? parent : null
     pickerWin = new BrowserWindow({
       width: 720,
       height: 520,
       minWidth: 560,
       minHeight: 380,
-      parent: parent && !parent.isDestroyed() ? parent : undefined,
-      modal: !!(parent && !parent.isDestroyed()),
+      // Модальность привязываем только к живому родительскому окну: с parent и
+      // без него окно не показывается, и выбор экрана выглядит как отмена.
+      parent: modalParent || undefined,
+      modal: !!modalParent,
       backgroundColor: '#17212b',
       autoHideMenuBar: true,
       resizable: true,
@@ -251,17 +254,27 @@ async function createWindow() {
   // Check-спрашивает «разрешено ли вообще», request — «разрешить этот вызов».
   // В Electron 45 без check-обработчика getUserMedia блокируется до того, как
   // дойдёт до request-обработчика, и камера в десктопе просто не открывается.
+  //
+  // Отдельно про экран: getDisplayMedia запрашивает разрешение 'display-capture',
+  // а НЕ 'media'. Без него Chromium отклоняет запрос сам, не доходя до
+  // setDisplayMediaRequestHandler — и демонстрация выглядит как «отменена».
+  const MEDIA_PERMISSIONS = ['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications', 'geolocation']
+  const CAPTURE_PERMISSIONS = [...MEDIA_PERMISSIONS, 'display-capture']
   session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
-    ['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications', 'geolocation'].includes(permission))
+    CAPTURE_PERMISSIONS.includes(permission))
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
-    cb(['media', 'mediaKeySystem', 'audioCapture', 'videoCapture', 'notifications', 'geolocation'].includes(permission))
+    cb(CAPTURE_PERMISSIONS.includes(permission))
   })
 
   // getDisplayMedia: без этого обработчика демонстрация экрана в приложении
   // отклоняется сразу — Electron не показывает свой диалог выбора источника.
-  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+    log('запрос демонстрации экрана: ' + JSON.stringify(request.videoConstraints || {}))
     requestScreenCapture(win).then(
-      (source) => callback(source ? { video: source } : null),
+      (source) => {
+        log(source ? 'источник выбран: ' + source.name : 'выбор отменён пользователем')
+        callback(source ? { video: source } : null)
+      },
       (e) => {
         log('ошибка выбора экрана: ' + (e && e.message ? e.message : e))
         callback(null)
