@@ -150,13 +150,15 @@ let pickerWin = null
 let pendingCapture = null   // { resolve } — обещание выбора для текущего запроса
 let lastSources = []        // кэш: по id из окна нужен объект DesktopCapturerSource
 
-// Список источников для окна выбора. Превью уменьшено: большие dataURL
-// замедляют отрисовку списка, а в сетке они всё равно крошечные.
+// Список источников для окна выбора. Иконка приложения отдельным полем: в
+// браузере под превью стоит значок программы, и без него список окон не узнать.
+// Превью крупнее миниатюр (480×270): в сетке они показываются примерно такого
+// размера, и мелкая картинка мылит заголовок окна.
 async function screenSources() {
   const { desktopCapturer } = require('electron')
   const list = await desktopCapturer.getSources({
     types: ['screen', 'window'],
-    thumbnailSize: { width: 320, height: 180 },
+    thumbnailSize: { width: 480, height: 270 },
     fetchWindowIcons: true,
   })
   lastSources = list
@@ -165,6 +167,8 @@ async function screenSources() {
     name: s.name,
     kind: s.id.startsWith('screen:') ? 'screen' : 'window',
     thumbnail: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
+    // appIcon есть только у окон и только при fetchWindowIcons: true.
+    icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
   }))
 }
 
@@ -178,10 +182,12 @@ function openScreenPicker(parent) {
     pendingCapture = { resolve }
     const modalParent = parent && !parent.isDestroyed() ? parent : null
     pickerWin = new BrowserWindow({
-      width: 720,
-      height: 520,
-      minWidth: 560,
-      minHeight: 380,
+      // Крупное окно: превью источников в браузере показаны крупно, и в мелкой
+      // сетке заголовки окон не читаются.
+      width: 1080,
+      height: 720,
+      minWidth: 720,
+      minHeight: 480,
       // Модальность привязываем только к живому родительскому окну: с parent и
       // без него окно не показывается, и выбор экрана выглядит как отмена.
       parent: modalParent || undefined,

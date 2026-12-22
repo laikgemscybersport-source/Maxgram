@@ -6,23 +6,64 @@
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
     margin: 0;
-    padding: 18px;
+    display: flex;
+    flex-direction: column;
     background: #17212b;
     color: #f5f5f5;
     font: 14px/1.4 system-ui, "Segoe UI", sans-serif;
   }
-  h1 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
-  p.lead { margin: 0 0 14px; color: #a2b5c6; font-size: 13px; }
+
+  /* Вкладки — как в диалоге выбора источника в браузере */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 10px 14px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    flex: none;
+  }
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 10px 10px 0 0;
+    background: none;
+    color: #8fa3b5;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab:hover { color: #cfdcea; }
+  .tab.active { background: #232e3c; color: #fff; }
+  .tab .count {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+  }
+
+  /* Крупные превью: сетка подстраивается под ширину окна */
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
   }
   .item {
+    display: block;
+    width: 100%;
     border: 2px solid transparent;
-    border-radius: 12px;
+    border-radius: 14px;
     background: #232e3c;
     padding: 8px;
     cursor: pointer;
@@ -35,29 +76,47 @@
   .thumb {
     width: 100%;
     aspect-ratio: 16 / 9;
-    object-fit: cover;
+    object-fit: contain;
     border-radius: 8px;
-    background: #0e1621;
+    background: #0b1219;
     display: block;
   }
+  .caption {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 9px;
+    padding: 0 2px;
+  }
+  .icon {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    border-radius: 4px;
+  }
   .name {
-    margin-top: 7px;
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .kind { margin-top: 2px; font-size: 11.5px; color: #8fa3b5; }
-  .empty { color: #a2b5c6; font-size: 13px; padding: 20px 0; }
+
+  .empty { color: #a2b5c6; font-size: 13px; padding: 24px 4px; }
+  .hint { color: #8fa3b5; font-size: 12.5px; margin: 0 0 14px; }
+
   .foot {
     display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 16px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    flex: none;
   }
+  .foot .note { color: #8fa3b5; font-size: 12.5px; }
   button.ghost {
-    padding: 9px 16px;
+    padding: 9px 18px;
     border-radius: 10px;
     border: 0;
     background: #2b5278;
@@ -66,20 +125,45 @@
     font-weight: 600;
     cursor: pointer;
   }
+  button.ghost:hover { background: #35618d; }
 </style>
 </head>
 <body>
-  <h1>Что показать?</h1>
-  <p class="lead">Выберите экран или окно. Собеседник увидит только его.</p>
-  <div class="grid" id="grid"></div>
-  <div class="empty" id="empty" hidden>Источники не найдены.</div>
+  <div class="tabs">
+    <button class="tab active" data-tab="apps">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+      </svg>
+      Приложения <span class="count" id="count-apps">0</span>
+    </button>
+    <button class="tab" data-tab="screens">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8" /><path d="M12 17v4" />
+      </svg>
+      Весь экран <span class="count" id="count-screens">0</span>
+    </button>
+  </div>
+
+  <div class="body">
+    <p class="hint" id="hint">Выберите окно — собеседник увидит только его.</p>
+    <div class="grid" id="grid"></div>
+    <div class="empty" id="empty" hidden>Источники не найдены.</div>
+  </div>
+
   <div class="foot">
+    <span class="note">Esc — отмена</span>
     <button class="ghost" id="cancel">Отмена</button>
   </div>
 
 <script>
   const grid = document.getElementById('grid')
   const empty = document.getElementById('empty')
+  const hint = document.getElementById('hint')
+  const tabs = Array.from(document.querySelectorAll('.tab'))
+
+  let sources = []
+  let tab = 'apps'
 
   const finish = async (id) => {
     try { await window.screenPicker.choose(id) } catch { /* окно уже закрыто */ }
@@ -91,9 +175,28 @@
   document.getElementById('cancel').addEventListener('click', cancel)
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') cancel() })
 
-  const render = (list) => {
+  tabs.forEach((t) => t.addEventListener('click', () => {
+    tab = t.dataset.tab
+    tabs.forEach((x) => x.classList.toggle('active', x === t))
+    render()
+  }))
+
+  const render = () => {
+    const isApps = tab === 'apps'
+    const list = sources.filter((s) => (isApps ? s.kind === 'window' : s.kind === 'screen'))
+    document.getElementById('count-apps').textContent = sources.filter((s) => s.kind === 'window').length
+    document.getElementById('count-screens').textContent = sources.filter((s) => s.kind === 'screen').length
+    hint.textContent = isApps
+      ? 'Выберите окно — собеседник увидит только его.'
+      : 'Выберите экран — собеседник увидит всё, что на нём открыто.'
+
     grid.textContent = ''
-    if (!list.length) { empty.hidden = false; return }
+    empty.hidden = list.length > 0
+    if (!list.length) {
+      empty.textContent = isApps ? 'Открытых окон не найдено.' : 'Экраны не найдены.'
+      return
+    }
+
     for (const s of list) {
       const btn = document.createElement('button')
       btn.className = 'item'
@@ -102,18 +205,24 @@
       const img = document.createElement('img')
       img.className = 'thumb'
       img.alt = s.name
+      // Превью приходит dataURL; без него показываем тёмную заглушку.
       if (s.thumbnail) img.src = s.thumbnail
       btn.appendChild(img)
 
+      const cap = document.createElement('div')
+      cap.className = 'caption'
+      if (s.icon) {
+        const ico = document.createElement('img')
+        ico.className = 'icon'
+        ico.alt = ''
+        ico.src = s.icon
+        cap.appendChild(ico)
+      }
       const name = document.createElement('div')
       name.className = 'name'
       name.textContent = s.name
-      btn.appendChild(name)
-
-      const kind = document.createElement('div')
-      kind.className = 'kind'
-      kind.textContent = s.kind === 'screen' ? 'Весь экран' : 'Отдельное окно'
-      btn.appendChild(kind)
+      cap.appendChild(name)
+      btn.appendChild(cap)
 
       btn.addEventListener('click', () => finish(s.id))
       grid.appendChild(btn)
@@ -121,8 +230,8 @@
   }
 
   window.screenPicker.sources()
-    .then(render)
-    .catch(() => { empty.hidden = false })
+    .then((list) => { sources = list || []; render() })
+    .catch(() => { sources = []; render() })
 </script>
 </body>
 </html>

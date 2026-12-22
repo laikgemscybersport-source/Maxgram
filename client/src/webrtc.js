@@ -38,6 +38,8 @@ export default class CallManager {
     this.dialing = false
     this.screen = false          // идёт ли сейчас демонстрация экрана
     this.screenSender = null     // RTCRtpSender видеодорожки экрана
+    this.screenTrackId = null    // id трека экрана — по нему узнаём его у собеседника
+    this.remoteScreen = null     // поток экрана от собеседника (если он демонстрирует)
     this.onScreenChange = null   // колбэк (bool) — чтобы UI знал о смене режима
   }
 
@@ -65,8 +67,17 @@ export default class CallManager {
       }
     }
     pc.ontrack = (e) => {
-      this.remote = e.streams[0]
-      this.onState('active', { remote: this.remote })
+      // Поток демонстрации приходит отдельным событием ontrack — по id трека
+      // отличаем его от камеры, иначе один затирает другой.
+      const stream = e.streams[0]
+      if (!stream) return
+      if (this.screenTrackId && e.track && e.track.id === this.screenTrackId) {
+        this.remoteScreen = stream
+        this.onState('active', { remote: stream, screen: true })
+        return
+      }
+      this.remote = stream
+      this.onState('active', { remote: stream })
     }
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') this.onState('active', { remote: this.remote })
@@ -259,6 +270,9 @@ export default class CallManager {
       await this.screenSender.replaceTrack(track)
     } else {
       this.screenSender = this.pc.addTrack(track, stream)
+      // По id трека узнаём поток экрана у собеседника: он приходит отдельным
+      // ontrack и не должен затирать картинку камеры.
+      this.screenTrackId = track.id
       // Пересогласуемся, иначе собеседник не получит новый трек.
       const offer = await this.pc.createOffer()
       await this.pc.setLocalDescription(offer)
@@ -281,6 +295,8 @@ export default class CallManager {
     const wasScreen = this.screen
     this.screenSender = null
     this.screen = false
+    this.screenTrackId = null
+    this.remoteScreen = null
     this.onScreenChange?.(false)
     this.local?.getVideoTracks().forEach((t) => { t.enabled = this.camOn })
     // Пересогласуемся только если состав потока реально изменился.
@@ -305,6 +321,8 @@ export default class CallManager {
     track?.stop()
     this.screenSender = null
     this.screen = false
+    this.screenTrackId = null
+    this.remoteScreen = null
     this.local?.getTracks().forEach((t) => t.stop())
     try { this.pc?.close() } catch { /* уже закрыт */ }
     this.pc = null
