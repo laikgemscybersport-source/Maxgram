@@ -18,6 +18,7 @@ import { DevicePicker, useDeviceList, micId, speakerId, camId, setMicId, setSpea
 export default function CallOverlay({ call, video, state, peer, micOn, camOn, onAccept, onReject, onHangup, onToggleMic, onToggleCam, onSwitchCamera, onToggleScreen, screenOn, note }) {
   const remoteRef = useRef(null)
   const localRef = useRef(null)
+  const screenRef = useRef(null)
   const [secs, setSecs] = useState(0)
   const [picker, setPicker] = useState(null) // 'mic' | 'spk' | 'cam'
 
@@ -39,6 +40,26 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
       localRef.current.srcObject = call.local
     }
   }, [call.local])
+
+  // Показ экрана. Свой — в большом окне (вместо камеры), чужой — тоже в большом
+  // окне, если он демонстрирует. Без этого выбранное окно нигде не появляется:
+  // камеры мы их гасим, и остаётся чёрный прямоугольник.
+  const screenStream = call.remoteScreen || call.localScreen || null
+  useEffect(() => {
+    if (!screenRef.current) return
+    if (screenRef.current.srcObject !== screenStream) {
+      screenRef.current.srcObject = screenStream
+    }
+  }, [screenStream])
+
+  // Пип: когда я демонстрирую — моё окно, иначе моё лицо.
+  const pipStream = call.localScreen || call.local
+  useEffect(() => {
+    if (!localRef.current) return
+    if (localRef.current.srcObject !== pipStream) {
+      localRef.current.srcObject = pipStream
+    }
+  }, [pipStream])
 
   useEffect(() => {
     if (state !== 'active') return setSecs(0)
@@ -69,10 +90,13 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
 
   return (
     <div className="call-overlay">
-      <video ref={remoteRef} autoPlay playsInline className={video ? 'call-video' : 'call-video hidden'} />
-      {!video && <div className="call-poster"><Avatar user={avatarUser} size="xl" ring={false} /></div>}
+      {/* Пока идёт демонстрация, главное окно занимает экран, а не камера. */}
+      <video ref={screenRef} autoPlay playsInline muted={!!call.localScreen} className={screenStream ? 'call-video' : 'call-video hidden'} />
+      <video ref={remoteRef} autoPlay playsInline className={video && !screenStream ? 'call-video' : 'call-video hidden'} />
+      {!video && !screenStream && <div className="call-poster"><Avatar user={avatarUser} size="xl" ring={false} /></div>}
 
-      {video && call.local && (
+      {/* Пип: своё окно при демонстрации или своё лицо. */}
+      {(call.localScreen || (video && call.local)) && (
         <video ref={localRef} autoPlay playsInline muted className="call-pip" />
       )}
 
@@ -83,7 +107,13 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
 
       {note && <div className="call-note">{note}</div>}
 
-      {screenOn && <div className="call-note call-note-screen">Вы демонстрируете экран</div>}
+      {screenStream && (
+        <div className="call-note call-note-screen">
+          <span className="live-dot" />
+          {call.localScreen ? 'Вы демонстрируете экран' : `${peer?.name || 'Собеседник'} демонстрирует экран`}
+          <span className="live-badge">В ЭФИРЕ</span>
+        </div>
+      )}
 
       <div className="call-controls">
         {state === 'ringing' && call.incoming ? (

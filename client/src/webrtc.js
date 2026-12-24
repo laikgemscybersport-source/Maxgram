@@ -40,6 +40,7 @@ export default class CallManager {
     this.screenSender = null     // RTCRtpSender видеодорожки экрана
     this.screenTrackId = null    // id трека экрана — по нему узнаём его у собеседника
     this.remoteScreen = null     // поток экрана от собеседника (если он демонстрирует)
+    this.localScreen = null      // свой поток экрана — для превью в звонке
     this.onScreenChange = null   // колбэк (bool) — чтобы UI знал о смене режима
   }
 
@@ -67,14 +68,21 @@ export default class CallManager {
       }
     }
     pc.ontrack = (e) => {
-      // Поток демонстрации приходит отдельным событием ontrack — по id трека
-      // отличаем его от камеры, иначе один затирает другой.
       const stream = e.streams[0]
       if (!stream) return
-      if (this.screenTrackId && e.track && e.track.id === this.screenTrackId) {
-        this.remoteScreen = stream
-        this.onState('active', { remote: stream, screen: true })
-        return
+      const track = e.track
+      // Экран приходит вторым видеотреком в том же соединении. Своего
+      // screenTrackId у принимающей стороны нет, поэтому различаем потоки так:
+      // первый видеотрек — камера, каждый следующий новый видеотрек — экран.
+      if (track && track.kind === 'video') {
+        this.seenVideoIds = this.seenVideoIds || new Set()
+        const isNew = !this.seenVideoIds.has(track.id)
+        this.seenVideoIds.add(track.id)
+        if (isNew && this.seenVideoIds.size > 1) {
+          this.remoteScreen = stream
+          this.onState('active', { remote: this.remote, remoteScreen: stream })
+          return
+        }
       }
       this.remote = stream
       this.onState('active', { remote: stream })
@@ -278,9 +286,11 @@ export default class CallManager {
       await this.pc.setLocalDescription(offer)
       this.send({ type: 'call', action: 'offer', call_id: this.callId, to: this.peer?.id, sdp: this.pc.localDescription })
     }
-    this.local.getVideoTracks().forEach((t) => { t.enabled = false })
-    this.screen = true
+    // Свой экран показываем в звонке: без этого превью выглядит как чёрный
+    // прямоугольник, и непонятно, то ли окно выбрано, то ли захват не сработал.
+    this.localScreen = stream
     this.onScreenChange?.(true)
+    this.screen = true
     return true
   }
 
@@ -297,6 +307,7 @@ export default class CallManager {
     this.screen = false
     this.screenTrackId = null
     this.remoteScreen = null
+    this.localScreen = null
     this.onScreenChange?.(false)
     this.local?.getVideoTracks().forEach((t) => { t.enabled = this.camOn })
     // Пересогласуемся только если состав потока реально изменился.
@@ -323,6 +334,7 @@ export default class CallManager {
     this.screen = false
     this.screenTrackId = null
     this.remoteScreen = null
+    this.localScreen = null
     this.local?.getTracks().forEach((t) => t.stop())
     try { this.pc?.close() } catch { /* уже закрыт */ }
     this.pc = null

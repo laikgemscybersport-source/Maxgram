@@ -286,6 +286,10 @@ export default function App() {
         state,
         local: cm?.local || cur.local,
         remote: extra?.remote || cm?.remote || cur.remote,
+        // Экран идёт отдельными потоками: свой — для превью, чужой — на главный
+        // экран. Без них выбранное окно нигде не показывается.
+        localScreen: cm?.localScreen || cur.localScreen || null,
+        remoteScreen: extra?.remoteScreen || cm?.remoteScreen || cur.remoteScreen || null,
         video: cm?.video ?? cur.video,
       })
     },
