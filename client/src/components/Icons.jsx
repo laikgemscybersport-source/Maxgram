@@ -546,3 +546,20 @@ export const IconArticle = (p) => (
     <path d="M7 8h6M7 12h10M7 16h8" />
   </svg>
 )
+
+/* Компас: ромб с точкой — кнопка «Путешествие» в сайдбаре. */
+export const IconCompass = (p) => (
+  <svg {...base} {...p}>
+    <path d="M12 2.6l9.4 9.4-9.4 9.4L2.6 12z" />
+    <circle cx="12" cy="12" r="2.4" />
+  </svg>
+)
+
+/* Сервер: стойка с двумя блоками. */
+export const IconServer = (p) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="4" width="18" height="7" rx="2" />
+    <rect x="3" y="13" width="18" height="7" rx="2" />
+    <path d="M7 7.5h.01M7 16.5h.01" />
+  </svg>
+)

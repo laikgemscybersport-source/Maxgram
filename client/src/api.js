@@ -163,6 +163,16 @@ export const api = {
 
   discover: (q) => request('/discover?q=' + encodeURIComponent(q || '')),
 
+  // ---------- Серверы (сообщества из каналов) ----------
+  getServers: () => request('/servers'),
+  getServer: (id) => request(`/servers/${id}`),
+  createServer: (payload) => request('/servers', { method: 'POST', body: JSON.stringify(payload) }),
+  updateServer: (id, payload) => request(`/servers/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  createServerChannel: (id, payload) => request(`/servers/${id}/channels`, { method: 'POST', body: JSON.stringify(payload) }),
+  joinServer: (id) => request(`/servers/${id}/join`, { method: 'POST', body: '{}' }),
+  leaveServer: (id) => request(`/servers/${id}/leave`, { method: 'POST', body: '{}' }),
+  deleteServer: (id) => request(`/servers/${id}`, { method: 'DELETE' }),
+
   // ---------- Поиск по номеру телефона ----------
   lookupPhone: (phone) => request('/lookup-phone?phone=' + encodeURIComponent(phone || '')),
 

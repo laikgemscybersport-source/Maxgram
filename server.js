@@ -79,6 +79,9 @@ app.use(express.static(path.join(__dirname, 'client', 'dist')));
 const users = {};
 const groups = {};            // g: — группы (бывают публичные и частные)
 const channels = {};          // c: — каналы (публичные и частные)
+/* Серверы: сообщество из нескольких каналов (аналог Discord-сервера).
+   Каналы внутри сервера — обычные записи channels с полем server_id. */
+const servers = {};
 const chats = {};             // chat_key -> [message]
 const pins = {};              // chat_key -> { message_id, by_id, at }
 const chatSettings = {};      // chat_key -> { userId: { wallpaper, no_copy, muted, last_read_at } }
@@ -270,7 +273,7 @@ function persist() {
   const snapshot = {
     version: 1,
     saved_at: new Date().toISOString(),
-    users, groups, channels, chats, pins, chatSettings, stories, invites, chatEvents,
+    users, groups, channels, servers, chats, pins, chatSettings, stories, invites, chatEvents,
     missedCalls,
     friends, friendRequests, deletedPhones,
     blocks: Object.fromEntries(Object.entries(blocks).map(([uid, set]) => [uid, Array.from(set)])),
@@ -295,6 +298,7 @@ if (DATA_FILE && fs.existsSync(DATA_FILE)) {
     replaceAll(users, saved.users);
     replaceAll(groups, saved.groups);
     replaceAll(channels, saved.channels);
+    replaceAll(servers, saved.servers);
     replaceAll(chats, saved.chats);
     replaceAll(pins, saved.pins);
     replaceAll(chatSettings, saved.chatSettings);
@@ -2415,7 +2419,9 @@ app.put('/api/groups/:id', auth, (req, res) => {
 
 function handleTaken(handle) {
   if (!handle) return false;
-  return Object.values(channels).some((c) => c.handle === handle) || Object.values(groups).some((g) => g.handle === handle);
+  return Object.values(channels).some((c) => c.handle === handle)
+    || Object.values(groups).some((g) => g.handle === handle)
+    || Object.values(servers).some((s) => s.handle === handle);
 }
 
 app.post('/api/channels', auth, (req, res) => {
@@ -2588,6 +2594,177 @@ app.post('/api/direct', auth, (req, res) => {
   res.json({ chat_key: key, chat: chatSummary(key, req.userId) });
 });
 
+/* ==================== СЕРВЕРЫ ====================
+   Сервер — сообщество из нескольких каналов. Внутри него каналы обычные
+   (c:<id>), но с полем server_id; участник сервера автоматически подписан
+   на все его каналы, поэтому они видны в списке чатов наравне с остальными. */
+
+function serverChannels(serverId) {
+  return Object.values(channels).filter((c) => c.server_id === serverId);
+}
+
+function serverView(s, meId) {
+  return {
+    id: s.id,
+    name: s.name,
+    description: s.description || '',
+    avatar: s.avatar || null,
+    owner: s.owner,
+    is_public: !!s.is_public,
+    handle: s.handle || null,
+    members: s.members.length,
+    is_member: s.members.includes(meId),
+    is_admin: s.owner === meId || (s.admins || []).includes(meId),
+    created_at: s.created_at,
+    channels: serverChannels(s.id).map((c) => ({
+      id: c.id,
+      key: channelKey(c.id),
+      name: c.name,
+      description: c.description || '',
+      members: c.members.length,
+    })),
+  };
+}
+
+app.post('/api/servers', auth, (req, res) => {
+  const title = String(req.body.name || '').trim().slice(0, 40);
+  if (!title) return res.status(400).json({ error: 'Нужно название сервера' });
+  const isPublic = !!req.body.is_public;
+  const handle = isPublic ? normalizeHandle(req.body.handle) : '';
+  if (isPublic && !handle) return res.status(400).json({ error: 'Публичному серверу нужен адрес от 4 символов (a-z, 0-9, _)' });
+  if (handle && handleTaken(handle)) return res.status(409).json({ error: 'Такой адрес уже занят' });
+
+  const id = 'sv' + crypto.randomBytes(4).toString('hex');
+  servers[id] = {
+    id,
+    name: title,
+    description: String(req.body.description || '').slice(0, 200),
+    avatar: null,
+    owner: req.userId,
+    admins: [req.userId],
+    members: [req.userId],
+    is_public: isPublic,
+    handle: handle || null,
+    created_at: new Date().toISOString(),
+  };
+  // Общий канал создаётся сразу — иначе новый сервер был бы пустым.
+  const cid = 'ch' + crypto.randomBytes(4).toString('hex');
+  channels[cid] = {
+    id: cid,
+    name: 'Общий',
+    handle: null,
+    description: 'Общий канал сервера «' + title + '»',
+    avatar: null,
+    owner: req.userId,
+    admins: [req.userId],
+    members: [req.userId],
+    is_public: false,
+    server_id: id,
+    created_at: new Date().toISOString(),
+  };
+  chats[channelKey(cid)] = [];
+  logEvent(channelKey(cid), 'created', req.userId, `${eventActor(req.userId)} создал(а) сервер «${title}»`);
+  broadcastUsers();
+  res.json(serverView(servers[id], req.userId));
+});
+
+app.get('/api/servers', auth, (req, res) => {
+  const mine = Object.values(servers).filter((s) => s.members.includes(req.userId));
+  res.json(mine.map((s) => serverView(s, req.userId)));
+});
+
+app.get('/api/servers/:id', auth, (req, res) => {
+  const s = servers[req.params.id];
+  if (!s) return res.status(404).json({ error: 'Сервер не найден' });
+  if (!s.is_public && !s.members.includes(req.userId)) return res.status(403).json({ error: 'Нет доступа к серверу' });
+  res.json(serverView(s, req.userId));
+});
+
+app.put('/api/servers/:id', auth, (req, res) => {
+  const s = servers[req.params.id];
+  if (!s) return res.status(404).json({ error: 'Сервер не найден' });
+  if (s.owner !== req.userId && !(s.admins || []).includes(req.userId)) {
+    return res.status(403).json({ error: 'Только владелец или админ' });
+  }
+  if (typeof req.body.name === 'string' && req.body.name.trim()) s.name = req.body.name.trim().slice(0, 40);
+  if (typeof req.body.description === 'string') s.description = req.body.description.slice(0, 200);
+  if (typeof req.body.avatar === 'string' || req.body.avatar === null) s.avatar = req.body.avatar;
+  res.json(serverView(s, req.userId));
+});
+
+app.post('/api/servers/:id/channels', auth, (req, res) => {
+  const s = servers[req.params.id];
+  if (!s) return res.status(404).json({ error: 'Сервер не найден' });
+  if (s.owner !== req.userId && !(s.admins || []).includes(req.userId)) {
+    return res.status(403).json({ error: 'Создавать каналы могут только владелец и админы сервера' });
+  }
+  const title = String(req.body.name || '').trim().slice(0, 40);
+  if (!title) return res.status(400).json({ error: 'Нужно название канала' });
+  const cid = 'ch' + crypto.randomBytes(4).toString('hex');
+  channels[cid] = {
+    id: cid,
+    name: title,
+    handle: null,
+    description: String(req.body.description || '').slice(0, 200),
+    avatar: null,
+    owner: s.owner,
+    admins: [s.owner],
+    // Канал сервера доступен всем его участникам.
+    members: [...s.members],
+    is_public: false,
+    server_id: s.id,
+    created_at: new Date().toISOString(),
+  };
+  chats[channelKey(cid)] = [];
+  logEvent(channelKey(cid), 'created', req.userId, `${eventActor(req.userId)} создал(а) канал «${title}»`);
+  broadcastTo(s.members, { type: 'chat_updated', chat_key: channelKey(cid) });
+  res.json(serverView(s, req.userId));
+});
+
+app.post('/api/servers/:id/join', auth, (req, res) => {
+  const s = servers[req.params.id];
+  if (!s) return res.status(404).json({ error: 'Сервер не найден' });
+  if (!s.is_public && !s.members.includes(req.userId)) {
+    return res.status(403).json({ error: 'Сервер закрыт: вступить можно только по приглашению' });
+  }
+  if (!s.members.includes(req.userId)) s.members.push(req.userId);
+  // Участник сервера видит все его каналы, поэтому подписываем его на них.
+  for (const c of serverChannels(s.id)) {
+    if (!c.members.includes(req.userId)) c.members.push(req.userId);
+  }
+  broadcastUsers();
+  res.json(serverView(s, req.userId));
+});
+
+app.post('/api/servers/:id/leave', auth, (req, res) => {
+  const s = servers[req.params.id];
+  if (!s) return res.status(404).json({ error: 'Сервер не найден' });
+  if (s.owner === req.userId) return res.status(400).json({ error: 'Владелец не может выйти из сервера — удалите сервер' });
+  s.members = s.members.filter((id) => id !== req.userId);
+  for (const c of serverChannels(s.id)) {
+    c.members = c.members.filter((id) => id !== req.userId);
+  }
+  broadcastUsers();
+  res.json({ ok: true });
+});
+
+app.delete('/api/servers/:id', auth, (req, res) => {
+  const s = servers[req.params.id];
+  if (!s) return res.status(404).json({ error: 'Сервер не найден' });
+  if (s.owner !== req.userId) return res.status(403).json({ error: 'Удалить сервер может только владелец' });
+  for (const c of serverChannels(s.id)) {
+    const key = channelKey(c.id);
+    delete channels[c.id];
+    delete chats[key];
+    delete chatSettings[key];
+    delete pins[key];
+    delete chatEvents[key];
+  }
+  delete servers[s.id];
+  broadcastUsers();
+  res.json({ ok: true });
+});
+
 /* ==================== ДРУЗЬЯ ==================== */
 
 // Получить друзей текущего пользователя
@@ -2738,11 +2915,20 @@ app.get('/api/discover', auth, (req, res) => {
       subscribed: g.members.includes(req.userId),
     }));
 
+  const srvs = Object.values(servers)
+    .filter((s) => s.is_public && (match(s.name) || match(s.handle) || match(s.description)))
+    .map((s) => ({
+      type: 'server', id: s.id, key: 'sv:' + s.id, name: s.name, handle: s.handle,
+      description: s.description, members: s.members.length, avatar: s.avatar || null,
+      channels: serverChannels(s.id).length,
+      subscribed: s.members.includes(req.userId),
+    }));
+
   const people = Object.values(users)
     .filter((u) => u.id !== req.userId && (match(u.name) || match(u.username)))
     .map((u) => ({ type: 'user', id: u.id, key: pairKey(req.userId, u.id), name: u.name, handle: u.username, description: u.bio }));
 
-  res.json({ channels: chans, groups: grs, users: people });
+  res.json({ channels: chans, groups: grs, servers: srvs, users: people });
 });
 
 /* ==================== ИСТОРИЯ СООБЩЕСТВА, ПОИСК ПО ТЕЛЕФОНУ, ПРИГЛАШЕНИЯ, ГРУППОВЫЕ ЗВОНКИ ==================== */

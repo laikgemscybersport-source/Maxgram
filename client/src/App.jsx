@@ -29,6 +29,9 @@ import {
   ProfilePanel,
   NewChatModal,
   GroupModal,
+  ServerModal,
+  ServerView,
+  TravelModal,
   CommunityModal,
   ConfirmModal,
   MessageMenu,
@@ -162,6 +165,12 @@ export default function App() {
   const [friendRequests, setFriendRequests] = useState([])
   const [newChatOpen, setNewChatOpen] = useState(false)
   const [groupOpen, setGroupOpen] = useState(null)   // 'group' | 'channel'
+  // Серверы — сообщества из каналов: список моих, открытый сервер и модалки
+  // создания/«Путешествия».
+  const [servers, setServers] = useState([])
+  const [serverOpen, setServerOpen] = useState(null)
+  const [serverModal, setServerModal] = useState(false)
+  const [travelOpen, setTravelOpen] = useState(false)
   const [attachOpen, setAttachOpen] = useState(false)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [circleOpen, setCircleOpen] = useState(false)
@@ -173,6 +182,7 @@ export default function App() {
   const [articleOpen, setArticleOpen] = useState(false)
   const [lightbox, setLightbox] = useState(null)
   const [confirmLogout, setConfirmLogout] = useState(false)
+  const [confirmServerDelete, setConfirmServerDelete] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [notice, setNotice] = useState('')
   const [call, setCall] = useState(null)
@@ -616,6 +626,14 @@ export default function App() {
     }
   }, [])
 
+  const loadServers = useCallback(async () => {
+    try {
+      setServers(await api.getServers())
+    } catch (e) {
+      console.error('servers', e)
+    }
+  }, [])
+
   const loadStories = useCallback(async () => {
     try {
       const d = await api.getStories()
@@ -826,6 +844,7 @@ export default function App() {
         setDirectory(people)
         loadStories()
         loadFriendRequests()
+        loadServers()
       } catch (e) {
         console.error('bootstrap', e)
       }
@@ -833,7 +852,7 @@ export default function App() {
       setBooting(false)
       consumeInviteRef.current?.()
     },
-    [openSocket, loadStories, loadFriendRequests]
+    [openSocket, loadStories, loadFriendRequests, loadServers]
   )
 
   useEffect(() => {
@@ -1405,6 +1424,85 @@ export default function App() {
     }
   }
 
+  /* ==================== СЕРВЕРЫ ==================== */
+
+  const openServer = async (id) => {
+    try {
+      const s = await api.getServer(id)
+      setServers((prev) => (prev.some((x) => x.id === s.id) ? prev.map((x) => (x.id === s.id ? s : x)) : [...prev, s]))
+      setServerOpen(id)
+      setView('server')
+    } catch (e) {
+      toast(e.message || 'Сервер не открылся')
+    }
+  }
+
+  const createServer = async (payload) => {
+    try {
+      const s = await api.createServer(payload)
+      setServerModal(false)
+      await loadServers()
+      await loadChats(userRef.current.id)
+      setServerOpen(s.id)
+      setView('server')
+      toast('Сервер создан')
+    } catch (e) {
+      toast(e.message || 'Не удалось создать сервер')
+    }
+  }
+
+  const createServerChannel = async (serverId, payload) => {
+    try {
+      const s = await api.createServerChannel(serverId, payload)
+      setServers((prev) => prev.map((x) => (x.id === s.id ? s : x)))
+      await loadChats(userRef.current.id)
+      toast('Канал создан')
+    } catch (e) {
+      toast(e.message || 'Не удалось создать канал')
+    }
+  }
+
+  const leaveServer = async (id) => {
+    try {
+      await api.leaveServer(id)
+      setServerOpen(null)
+      setView('list')
+      await loadServers()
+      await loadChats(userRef.current.id)
+      toast('Вы вышли из сервера')
+    } catch (e) {
+      toast(e.message || 'Не удалось выйти')
+    }
+  }
+
+  const deleteServer = async (id) => {
+    try {
+      await api.deleteServer(id)
+      setServerOpen(null)
+      setView('list')
+      await loadServers()
+      await loadChats(userRef.current.id)
+      toast('Сервер удалён')
+    } catch (e) {
+      toast(e.message || 'Не удалось удалить')
+    }
+  }
+
+  // Вступление в сервер из «Путешествия» или из публичного поиска.
+  const joinServer = async (item) => {
+    try {
+      await api.joinServer(item.id)
+      await loadServers()
+      await loadChats(userRef.current.id)
+      setTravelOpen(false)
+      setNewChatOpen(false)
+      openServer(item.id)
+      toast('Вы вступили в сервер')
+    } catch (e) {
+      toast(e.message || 'Не получилось')
+    }
+  }
+
   const joinChat = async (item, kind) => {
     setBusyIds((s) => new Set(s).add(item.key))
     try {
@@ -1526,6 +1624,7 @@ export default function App() {
   if (!user) return <AuthScreen onAuthed={onAuthed} />
 
   const activeChat = chats.find((c) => c.key === activeKey) || null
+  const activeServer = servers.find((s) => s.id === serverOpen) || null
   const activeChatPin = activeChat?.pin || null
   const peer = activeChat ? activeChat.user : null
   const isGroup = !!activeChat?.is_group
@@ -1586,9 +1685,21 @@ export default function App() {
         onTabChange={setTab}
         people={people}
         onOpenProfile={openUserProfile}
+        servers={servers}
+        onOpenServer={openServer}
+        onTravel={() => setTravelOpen(true)}
       />
 
-      {view === 'chat' && peer ? (
+      {view === 'server' && activeServer ? (
+        <ServerView
+          server={activeServer}
+          onBack={() => { setView('list'); setServerOpen(null) }}
+          onOpenChannel={(key) => selectChat(key)}
+          onCreateChannel={(payload) => createServerChannel(activeServer.id, payload)}
+          onLeave={activeServer.owner !== user.id ? () => leaveServer(activeServer.id) : undefined}
+          onDelete={activeServer.owner === user.id ? () => setConfirmServerDelete(true) : undefined}
+        />
+      ) : view === 'chat' && peer ? (
         <div className="chat-view" style={bgStyle} data-darkbg={darkBg ? '1' : '0'}>
           <ChatHeader
             peer={peer}
@@ -1872,12 +1983,42 @@ export default function App() {
           busyIds={busyIds}
           discover={(q) => api.discover(q)}
           onJoin={joinChat}
+          onJoinServer={joinServer}
           onPick={startChat}
           onNewGroup={() => { setNewChatOpen(false); setGroupOpen('group') }}
           onNewChannel={() => { setNewChatOpen(false); setGroupOpen('channel') }}
+          onNewServer={() => { setNewChatOpen(false); setServerModal(true) }}
           onPhoneSearch={() => setPhoneSearchOpen(true)}
           onUsernameSearch={() => setUsernameSearchOpen(true)}
           onClose={() => setNewChatOpen(false)}
+        />
+      )}
+
+      {serverModal && (
+        <ServerModal
+          onClose={() => setServerModal(false)}
+          onCreate={createServer}
+        />
+      )}
+
+      {travelOpen && (
+        <TravelModal
+          onClose={() => setTravelOpen(false)}
+          discover={(q) => api.discover(q)}
+          onJoin={joinChat}
+          onJoinServer={joinServer}
+          onOpenServer={(id) => { setTravelOpen(false); openServer(id) }}
+        />
+      )}
+
+      {confirmServerDelete && activeServer && (
+        <ConfirmModal
+          title="Удалить сервер?"
+          text={`Сервер «${activeServer.name}» и все его каналы будут удалены. Отменить это будет нельзя.`}
+          confirmLabel="Удалить сервер"
+          danger
+          onConfirm={() => deleteServer(activeServer.id)}
+          onClose={() => setConfirmServerDelete(false)}
         />
       )}
 

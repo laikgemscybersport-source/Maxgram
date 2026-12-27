@@ -9,6 +9,7 @@ import {
   IconExport, IconBroom, IconPlus, IconLock, IconGlobe, IconStory, IconCheckCircle,
   IconPencil2, IconDownload, IconPlay, IconPause, IconPhoto,
   IconHistory, IconPhoneGroup, IconSettings, IconBlock,
+  IconCompass, IconServer,
 } from './Icons.jsx'
 import { AudioBubble, MediaBubble, FileBubble, LocationBubble, ContactBubble, EventBubble, CallBubble } from './MediaMessage.jsx'
 
@@ -876,7 +877,7 @@ export function chatBucket(c) {
   return 'dm'
 }
 
-export function Sidebar({ chats, activeKey, onSelect, onMenu, onNewChat, theme, onTheme, stories, onOpenStory, onAddStory, meId, tab: tabProp, onTabChange, people, onOpenProfile }) {
+export function Sidebar({ chats, activeKey, onSelect, onMenu, onNewChat, theme, onTheme, stories, onOpenStory, onAddStory, meId, tab: tabProp, onTabChange, people, onOpenProfile, servers, onOpenServer, onTravel }) {
   const [q, setQ] = useState('')
   const [tabInner, setTabInner] = useState('all')
   // Вкладка нужна и App (правая пустая панель), поэтому состояние поднимаем наверх,
@@ -922,6 +923,18 @@ export function Sidebar({ chats, activeKey, onSelect, onMenu, onNewChat, theme, 
         ))}
       </div>
 
+      {servers?.length > 0 && (
+        <div className="side-servers">
+          {servers.map((s) => (
+            <button key={s.id} className="side-server" onClick={() => onOpenServer?.(s.id)} title={s.name}>
+              <span className="side-server-ico"><IconServer width={15} height={15} /></span>
+              <span className="side-server-name">{s.name}</span>
+              <span className="side-server-count">{s.channels?.length || 0}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="chat-list">
         {filtered.map((c) => {
           const active = c.key === activeKey
@@ -963,9 +976,17 @@ export function Sidebar({ chats, activeKey, onSelect, onMenu, onNewChat, theme, 
           <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>Ничего не найдено</div>
         )}
       </div>
-      <button onClick={onNewChat} title="Новый чат, группа или канал" className="fab">
-        <IconEdit width={24} height={24} />
-      </button>
+      {/* Две кнопки внизу сайдбара, как на макете: «+» — создать (сервер,
+          группа, канал, чат), «компас» — «Путешествие» по публичным
+          сообществам. Квадрат тёмный, внутри белый круг с иконкой. */}
+      <div className="side-fabs">
+        <button onClick={onNewChat} title="Создать сервер, группу или канал" className="side-fab">
+          <span className="side-fab-ico"><IconPlus width={19} height={19} /></span>
+        </button>
+        <button onClick={onTravel} title="Путешествие" className="side-fab">
+          <span className="side-fab-ico"><IconCompass width={18} height={18} /></span>
+        </button>
+      </div>
     </div>
   )
 }
@@ -1292,7 +1313,7 @@ export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar
 
 /* ==================== МОДАЛКА «НОВЫЙ ЧАТ» С ВКЛАДКАМИ ==================== */
 
-export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, discover, onJoin, onClose, busyIds, onPhoneSearch, onUsernameSearch }) {
+export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, onNewServer, onJoin, onJoinServer, discover, onClose, busyIds, onPhoneSearch, onUsernameSearch }) {
   const [tab, setTab] = useState('private') // private | public
   const [q, setQ] = useState('')
   const [found, setFound] = useState(null)
@@ -1341,6 +1362,11 @@ export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, discover
                   <IconMega width={20} height={20} /> Создать канал
                 </button>
               </div>
+              {onNewServer && (
+                <button className="new-group-btn wide" onClick={onNewServer}>
+                  <IconServer width={20} height={20} /> Создать сервер
+                </button>
+              )}
               {onPhoneSearch && (
                 <button className="new-group-btn wide" onClick={onPhoneSearch}>
                   <IconSearch width={20} height={20} /> Найти по номеру телефона
@@ -1386,6 +1412,16 @@ export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, discover
                   <span className="join-btn">{g.subscribed ? 'Вы внутри' : 'Вступить'}</span>
                 </button>
               ))}
+              {found?.servers?.map((s) => (
+                <button key={s.id} className="login-user" onClick={() => onJoinServer?.(s)} disabled={s.subscribed}>
+                  <Avatar user={{ id: s.id, name: s.name }} size="sm" ring={false} />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="name">{s.name}</div>
+                    <div className="hint">{s.handle ? '@' + s.handle : ''} · {s.members} участников · {s.channels} каналов</div>
+                  </div>
+                  <span className="join-btn">{s.subscribed ? 'Вы внутри' : 'Вступить'}</span>
+                </button>
+              ))}
               {found?.users?.map((u) => (
                 <button key={u.id} className="login-user" onClick={() => onPick(u.id)}>
                   <Avatar user={{ id: u.id, name: u.name }} size="sm" ring={false} />
@@ -1395,7 +1431,7 @@ export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, discover
                   </div>
                 </button>
               ))}
-              {found && !found.channels?.length && !found.groups?.length && !found.users?.length && (
+              {found && !found.channels?.length && !found.groups?.length && !found.servers?.length && !found.users?.length && (
                 <div className="empty-hint">Публичного по запросу «{q}» нет</div>
               )}
             </div>
@@ -1890,6 +1926,244 @@ export function CommunityModal({ chat, users, meId, onClose, onSave, onAvatar })
             <button className="auth-primary" disabled={!dirty || !name.trim() || busy} onClick={save}>
               {busy ? 'Сохраняем…' : 'Сохранить изменения'}
             </button>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
+
+/* ==================== СЕРВЕРЫ ==================== */
+
+/* Создание сервера: название, описание, публичность. Канал «Общий»
+   сервер создаёт сам — иначе новый сервер был бы пустым. */
+export function ServerModal({ onClose, onCreate }) {
+  const [name, setName] = useState('')
+  const [desc, setDesc] = useState('')
+  const [pub, setPub] = useState(false)
+  const [handle, setHandle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const valid = name.trim() && (!pub || handle.replace(/[^a-z0-9_]/g, '').length >= 4)
+
+  const submit = async () => {
+    if (!valid || busy) return
+    setBusy(true)
+    try {
+      await onCreate({ name: name.trim(), description: desc.trim(), is_public: pub, handle: pub ? handle : null })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="backdrop" onClick={onClose} style={{ zIndex: 15 }} />
+      <div className="modal-card" style={{ zIndex: 16 }}>
+        <div className="modal-head">
+          <h2>Новый сервер</h2>
+          <button className="icon-btn" onClick={onClose}><IconClose /></button>
+        </div>
+        <div className="modal-body">
+          <div className="field">
+            <label>Название сервера *</label>
+            <input className="search-input" style={{ paddingLeft: 14 }} value={name} maxLength={40}
+              onChange={(e) => setName(e.target.value)} placeholder="Например: Игровое сообщество" />
+          </div>
+          <div className="field">
+            <label>Описание</label>
+            <textarea className="search-input" style={{ paddingLeft: 14, resize: 'vertical' }} rows={2} maxLength={200}
+              value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="О чём этот сервер" />
+          </div>
+          <button className="switch-row" onClick={() => setPub((v) => !v)}>
+            {pub ? <IconGlobe width={20} height={20} /> : <IconLock width={20} height={20} />}
+            <div>
+              <div className="name">{pub ? 'Публичный' : 'Частный'}</div>
+              <div className="hint">
+                {pub
+                  ? 'Его можно найти в «Путешествии» и вступить без приглашения'
+                  : 'Виден только участникам'}
+              </div>
+            </div>
+            <span className={`switch ${pub ? 'on' : ''}`} />
+          </button>
+          {pub && (
+            <div className="field">
+              <label>Публичный адрес *</label>
+              <div className="username-wrap">
+                <span>@</span>
+                <input className="search-input" value={handle} maxLength={32} placeholder="my_server"
+                  onChange={(e) => setHandle(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase())} />
+              </div>
+              <div className="hint" style={{ marginTop: 4 }}>от 4 символов: латиница, цифры, _</div>
+            </div>
+          )}
+          <div className="hint" style={{ marginBottom: 10 }}>
+            Внутри сервера сразу появится канал «Общий», остальные каналы можно добавить потом.
+          </div>
+          <button className="auth-primary" disabled={!valid || busy} onClick={submit}>
+            <IconServer width={18} height={18} /> {busy ? 'Создаём…' : 'Создать сервер'}
+          </button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+/* Экран сервера: список его каналов и форма создания нового. */
+export function ServerView({ server, onBack, onOpenChannel, onCreateChannel, onLeave, onDelete }) {
+  const [name, setName] = useState('')
+  const [desc, setDesc] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const create = async () => {
+    if (!name.trim() || busy) return
+    setBusy(true)
+    try {
+      await onCreateChannel({ name: name.trim(), description: desc.trim() })
+      setName('')
+      setDesc('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="server-view">
+      <div className="server-head">
+        <button className="icon-btn" onClick={onBack} title="Назад"><IconArrowLeft /></button>
+        <div className="server-ava"><IconServer width={22} height={22} /></div>
+        <div className="server-head-info">
+          <div className="server-name">{server.name}</div>
+          <div className="server-sub">
+            {server.members} участников · {server.channels.length} каналов
+            {server.is_public && server.handle ? ' · @' + server.handle : ''}
+          </div>
+        </div>
+      </div>
+
+      {server.description && <div className="server-desc">{server.description}</div>}
+
+      <div className="server-channels">
+        {server.channels.map((c) => (
+          <button key={c.id} className="server-channel" onClick={() => onOpenChannel(c.key)}>
+            <span className="server-channel-ico">#</span>
+            <span className="server-channel-info">
+              <span className="server-channel-name">{c.name}</span>
+              {c.description && <span className="server-channel-desc">{c.description}</span>}
+            </span>
+            <span className="server-channel-count">{c.members}</span>
+          </button>
+        ))}
+        {server.channels.length === 0 && <div className="empty-hint">В сервере пока нет каналов</div>}
+      </div>
+
+      {server.is_admin && (
+        <div className="server-create">
+          <div className="hint-line">Новый канал</div>
+          <input className="search-input" style={{ paddingLeft: 14 }} value={name} maxLength={40}
+            placeholder="Название канала" onChange={(e) => setName(e.target.value)} />
+          <input className="search-input" style={{ paddingLeft: 14, marginTop: 8 }} value={desc} maxLength={200}
+            placeholder="Описание (необязательно)" onChange={(e) => setDesc(e.target.value)} />
+          <button className="auth-primary" style={{ marginTop: 10, marginBottom: 0 }} disabled={!name.trim() || busy} onClick={create}>
+            <IconPlus width={18} height={18} /> {busy ? 'Создаём…' : 'Создать канал'}
+          </button>
+        </div>
+      )}
+
+      <div className="server-actions">
+        {onLeave && (
+          <button className="auth-ghost" onClick={onLeave}><IconLogout width={18} height={18} /> Выйти из сервера</button>
+        )}
+        {onDelete && (
+          <button className="auth-ghost danger" onClick={onDelete}><IconTrash width={18} height={18} /> Удалить сервер</button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* «Путешествие»: публичные каналы, группы и серверы. */
+export function TravelModal({ onClose, discover, onJoin, onJoinServer, onOpenServer }) {
+  const [q, setQ] = useState('')
+  const [data, setData] = useState(null)
+  const [busy, setBusy] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    const t = setTimeout(() => {
+      discover(q).then((d) => alive && setData(d)).catch(() => {})
+    }, 200)
+    return () => { alive = false; clearTimeout(t) }
+  }, [q])
+
+  const join = async (item, kind) => {
+    if (busy || item.subscribed) return
+    setBusy(item.key)
+    try {
+      if (kind === 'server') await onJoinServer?.(item)
+      else await onJoin?.(item, kind)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const row = (item, kind) => (
+    <button
+      key={item.key || item.id}
+      className="travel-item"
+      disabled={busy === (item.key || item.id) || item.subscribed}
+      onClick={() => (kind === 'server' && item.subscribed && onOpenServer ? onOpenServer(item.id) : join(item, kind))}
+    >
+      <Avatar user={{ id: item.id, name: item.name, avatar: item.avatar, is_channel: kind === 'channel' }} size="sm" ring={false} />
+      <span className="travel-info">
+        <span className="travel-name">{item.name}</span>
+        <span className="travel-meta">
+          {item.handle ? '@' + item.handle + ' · ' : ''}
+          {kind === 'channel' ? `${item.members} подписчиков` : kind === 'server' ? `${item.members} участников · ${item.channels} каналов` : `${item.members} участников`}
+        </span>
+        {item.description && <span className="travel-desc">{item.description}</span>}
+      </span>
+      <span className="join-btn">{item.subscribed ? (kind === 'server' ? 'Открыть' : 'Вы внутри') : kind === 'channel' ? 'Подписаться' : 'Вступить'}</span>
+    </button>
+  )
+
+  const hasAny = data && (data.channels?.length || data.groups?.length || data.servers?.length)
+
+  return (
+    <>
+      <div className="backdrop" onClick={onClose} style={{ zIndex: 13 }} />
+      <div className="modal-card travel-card" style={{ zIndex: 14 }}>
+        <div className="modal-head">
+          <h2>Путешествие</h2>
+          <button className="icon-btn" onClick={onClose}><IconClose /></button>
+        </div>
+        <div className="modal-body">
+          <div className="hint" style={{ marginBottom: 10 }}>
+            Публичные каналы, группы и серверы — присоединяйтесь к тому, что нравится.
+          </div>
+          <div className="search-wrap" style={{ marginBottom: 12 }}>
+            <IconSearch />
+            <input className="search-input" placeholder="Поиск по названию или @адресу" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          {!data && <div className="empty-hint">Загружаем…</div>}
+          {data && !hasAny && <div className="empty-hint">Публичного по запросу «{q}» не нашлось</div>}
+          {data?.servers?.length > 0 && (
+            <>
+              <div className="hint-line">Серверы</div>
+              <div className="travel-list">{data.servers.map((s) => row(s, 'server'))}</div>
+            </>
+          )}
+          {data?.channels?.length > 0 && (
+            <>
+              <div className="hint-line">Каналы</div>
+              <div className="travel-list">{data.channels.map((c) => row(c, 'channel'))}</div>
+            </>
+          )}
+          {data?.groups?.length > 0 && (
+            <>
+              <div className="hint-line">Группы</div>
+              <div className="travel-list">{data.groups.map((g) => row(g, 'group'))}</div>
+            </>
           )}
         </div>
       </div>

@@ -543,6 +543,51 @@ async function login(phone, profile) {
 
   const artDm = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: 'p:u1,u2', kind: 'article', article: { title: 'Т', content: 'Текст' } }) }, u1.token);
   ok('статья в личке отклонена', artDm.status === 400);
+
+  // ---------- Серверы ----------
+  const srv = await req('/api/servers', { method: 'POST', body: JSON.stringify({ name: 'Тест-сервер', description: 'Проверка серверов' }) }, u1.token);
+  ok('сервер создан', srv.status === 200 && srv.body.name === 'Тест-сервер', JSON.stringify(srv.body?.error || ''));
+  ok('у сервера есть общий канал', srv.body.channels?.length === 1 && srv.body.channels[0].name === 'Общий');
+  const srvKey = srv.body.channels[0].key;
+
+  const srvList = await req('/api/servers', {}, u1.token);
+  ok('сервер виден в списке', srvList.status === 200 && srvList.body.some((s) => s.id === srv.body.id));
+
+  const srvChan = await req(`/api/servers/${srv.body.id}/channels`, { method: 'POST', body: JSON.stringify({ name: 'Второй канал' }) }, u1.token);
+  ok('канал сервера создан', srvChan.status === 200 && srvChan.body.channels.length === 2);
+
+  const srvJoin = await req(`/api/servers/${srv.body.id}/join`, { method: 'POST', body: '{}' }, u6.token);
+  ok('частный сервер: чужой не вступает', srvJoin.status === 403);
+
+  // Канал сервера: сообщения доступны участникам, гость не видит.
+  const srvMsg = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: srvKey, content: 'Привет с сервера' }) }, u1.token);
+  ok('сообщение в канал сервера', srvMsg.status === 200);
+  const srvGuest = await req('/api/chats/' + encodeURIComponent(srvKey) + '/messages', {}, u6.token);
+  ok('гость не видит канал сервера', srvGuest.status === 403);
+
+  const srvNoName = await req('/api/servers', { method: 'POST', body: JSON.stringify({ name: '' }) }, u1.token);
+  ok('сервер без названия отклонён', srvNoName.status === 400);
+
+  const srvChanNoName = await req(`/api/servers/${srv.body.id}/channels`, { method: 'POST', body: JSON.stringify({ name: '  ' }) }, u1.token);
+  ok('канал сервера без названия отклонён', srvChanNoName.status === 400);
+
+  // Публичный сервер: ищется в discover, вступление доступно.
+  const pubSrv = await req('/api/servers', { method: 'POST', body: JSON.stringify({ name: 'Пубтест-сервер', is_public: true, handle: 'srv' + String(Date.now()).slice(-6) }) }, u1.token);
+  ok('публичный сервер создан', pubSrv.status === 200 && pubSrv.body.is_public && !!pubSrv.body.handle);
+  const srvDisc = await req('/api/discover?q=' + pubSrv.body.handle, {}, u1.token);
+  ok('публичный сервер в discover', srvDisc.status === 200 && srvDisc.body.servers?.some((s) => s.id === pubSrv.body.id));
+  const pubJoin = await req(`/api/servers/${pubSrv.body.id}/join`, { method: 'POST', body: '{}' }, u6.token);
+  ok('вступление в публичный сервер', pubJoin.status === 200 && pubJoin.body.is_member === true);
+  const pubChanHist = await req('/api/chats/' + encodeURIComponent(pubJoin.body.channels[0].key) + '/messages', {}, u6.token);
+  ok('каналы сервера открыты участнику', pubChanHist.status === 200);
+  const srvLeave = await req(`/api/servers/${pubSrv.body.id}/leave`, { method: 'POST', body: '{}' }, u6.token);
+  ok('выход из сервера', srvLeave.status === 200);
+  const srvOwnerLeave = await req(`/api/servers/${pubSrv.body.id}/leave`, { method: 'POST', body: '{}' }, u1.token);
+  ok('владелец не выходит из сервера', srvOwnerLeave.status === 400);
+  const srvDel = await req(`/api/servers/${pubSrv.body.id}`, { method: 'DELETE' }, u6.token);
+  ok('не-владелец не удаляет сервер', srvDel.status === 403);
+  const srvDel2 = await req(`/api/servers/${pubSrv.body.id}`, { method: 'DELETE' }, u1.token);
+  ok('владелец удаляет сервер', srvDel2.status === 200);
   const beforeRead = await req('/api/users/u6/chats', {}, u6.token);
   ok('в канале есть непрочитанные публикации', (beforeRead.body.find((c) => c.key === chanKey)?.unread || 0) >= 1, beforeRead.body.find((c) => c.key === chanKey)?.unread);
   const chanHist = await req('/api/chats/' + encodeURIComponent(chanKey) + '/messages', {}, u6.token);
