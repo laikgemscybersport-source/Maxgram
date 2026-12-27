@@ -9,6 +9,7 @@ import AuthScreen from './components/AuthScreen.jsx'
 import CallOverlay from './components/CallOverlay.jsx'
 import { JournalModal, PhoneSearchModal, UsernameSearchModal, GroupCallModal, GroupCallOverlay } from './components/NewFeatures.jsx'
 import { Lightbox } from './components/MediaMessage.jsx'
+import { IconClose } from './components/Icons.jsx'
 import {
   AttachMenu,
   VoiceRecorder,
@@ -16,6 +17,8 @@ import {
   LocationComposer,
   ContactComposer,
   EventComposer,
+  PollComposer,
+  ArticleComposer,
 } from './components/Attachments.jsx'
 import {
   Sidebar,
@@ -139,6 +142,8 @@ export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('mg-theme') || 'light')
   const [directory, setDirectory] = useState([])
   const [chats, setChats] = useState([])
+  // Пропущенные звонки: приходят по ws при подключении, если человек был офлайн.
+  const [missedCalls, setMissedCalls] = useState([])
   const [messages, setMessages] = useState([])
   const [activeKey, setActiveKey] = useState(null)
   const [typing, setTyping] = useState({})
@@ -163,6 +168,9 @@ export default function App() {
   const [locOpen, setLocOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
   const [eventOpen, setEventOpen] = useState(false)
+  // Опрос и статья — только для групп и каналов, поэтому отдельные состояния.
+  const [pollOpen, setPollOpen] = useState(false)
+  const [articleOpen, setArticleOpen] = useState(false)
   const [lightbox, setLightbox] = useState(null)
   const [confirmLogout, setConfirmLogout] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -651,6 +659,19 @@ export default function App() {
           break
         }
 
+        case 'missed_calls': {
+          // Звонок пришёл, когда я был офлайн: показываем плашку и пишем
+          // пропущенное в чат, чтобы это осталось в истории диалога.
+          const list = data.missed || []
+          if (!list.length) break
+          setMissedCalls(list)
+          list.forEach((c) => {
+            toast(`${c.name}: пропущенный ${c.video ? 'видео' : ''} звонок`.trim())
+          })
+          loadChats(me.id)
+          break
+        }
+
         case 'message': {
           const m = data.message
           if (m.sender_id === me.id) break
@@ -688,6 +709,22 @@ export default function App() {
           const e = data.message
           setMessages((prev) => prev.map((m) => (m.id === e.id ? { ...m, content: e.content, edited_at: e.edited_at } : m)))
           loadChats(me.id)
+          break
+        }
+
+        case 'reaction': {
+          if (data.chat_key !== activeRef.current) break
+          setMessages((prev) => prev.map((m) => (
+            m.id === data.message_id ? { ...m, reactions: data.reactions || [] } : m
+          )))
+          break
+        }
+
+        case 'poll': {
+          if (data.chat_key !== activeRef.current) break
+          setMessages((prev) => prev.map((m) => (
+            m.id === data.message_id ? { ...m, poll: data.poll } : m
+          )))
           break
         }
 
@@ -1092,6 +1129,8 @@ export default function App() {
     else if (kind === 'location') setLocOpen(true)
     else if (kind === 'contact') setContactOpen(true)
     else if (kind === 'event') setEventOpen(true)
+    else if (kind === 'poll') setPollOpen(true)
+    else if (kind === 'article') setArticleOpen(true)
   }
 
   const onVoiceDone = async (blob, dur) => {
@@ -1406,6 +1445,29 @@ export default function App() {
     }
   }
 
+  /* ---------- Реакции и опросы ----------
+     Ответы приходят и по HTTP, и по ws: локально подставляем сразу, чтобы
+     клик срабатывал без задержки, а остальным участникам уходит broadcast. */
+  const toggleReaction = async (msg, emoji) => {
+    const key = activeRef.current
+    try {
+      const res = await api.toggleReaction(msg.id, key, emoji)
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, reactions: res.reactions } : m)))
+    } catch (e) {
+      toast(e.message || 'Не удалось поставить реакцию')
+    }
+  }
+
+  const votePoll = async (msg, optionId) => {
+    const key = activeRef.current
+    try {
+      const res = await api.votePoll(msg.id, key, optionId)
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, poll: res.poll } : m)))
+    } catch (e) {
+      toast(e.message || 'Не удалось проголосовать')
+    }
+  }
+
   /* ==================== ИСТОРИИ ==================== */
 
   const openStory = async (group) => {
@@ -1567,6 +1629,8 @@ export default function App() {
             onUnpin={() => onMenuAction('unpin', activeChatPin)}
             onOpenMedia={(url, type) => setLightbox({ url, type })}
             onOpenContact={openContact}
+            onReaction={toggleReaction}
+            onVote={votePoll}
           />
 
           <SelectionBar
@@ -1613,13 +1677,36 @@ export default function App() {
 
       <MessageMenu menu={menu} onClose={() => setMenu(null)} onAction={onMenuAction} noCopy={noCopy} />
 
-      {attachOpen && <AttachMenu onPick={onPickAttach} onClose={() => setAttachOpen(false)} />}
+      {attachOpen && (
+        <AttachMenu
+          onPick={onPickAttach}
+          onClose={() => setAttachOpen(false)}
+          community={!!(activeChat?.is_group || activeChat?.is_channel)}
+        />
+      )}
       {locOpen && <LocationComposer onCancel={() => setLocOpen(false)} onSend={(loc) => push('location', { location: loc }, '')} />}
       {contactOpen && (
         <ContactComposer users={directory} meId={user.id} onCancel={() => setContactOpen(false)}
           onSend={(c) => push('contact', { contact: c }, '')} />
       )}
       {eventOpen && <EventComposer onCancel={() => setEventOpen(false)} onSend={(ev) => push('event', { event: ev }, '')} />}
+      {pollOpen && (
+        <PollComposer
+          onCancel={() => setPollOpen(false)}
+          onSend={(poll) => push('poll', {
+            poll: {
+              question: poll.question,
+              anonymous: poll.anonymous,
+              multiple: poll.multiple,
+              // Локально показываем сразу в том же виде, в каком вернёт сервер:
+              // иначе до ответа опрос выглядел бы пустым.
+              options: poll.options.map((text, i) => ({ id: 'o' + i, text, count: 0, mine: false })),
+              total: 0,
+            },
+          }, '')}
+        />
+      )}
+      {articleOpen && <ArticleComposer onCancel={() => setArticleOpen(false)} onSend={(article) => push('article', { article }, '')} />}
 
       {lightbox && <Lightbox item={lightbox} onClose={() => setLightbox(null)} />}
 
@@ -1876,6 +1963,44 @@ export default function App() {
           onClose={() => setGroupCallModal(false)}
           onStart={handleStartGroupCall}
         />
+      )}
+
+      {/* Пропущенные звонки: человек был офлайн, и о них он узнаёт при входе.
+          Клик по записи открывает диалог — самый частый следующий шаг. */}
+      {missedCalls.length > 0 && (
+        <div className="missed-stack">
+          {missedCalls.map((c) => (
+            <div
+              key={c.id}
+              className="missed-card"
+              onClick={() => {
+                setMissedCalls((prev) => prev.filter((x) => x.id !== c.id))
+                api.readMissedCall(c.id).catch(() => {})
+                const target = chats.find((x) => x.user?.id === c.from_id)
+                if (target) openChat(target.key)
+              }}
+            >
+              <Avatar user={{ id: c.from_id, name: c.name, avatar: c.avatar }} size="sm" ring={false} />
+              <div className="missed-body">
+                <div className="missed-name">{c.name}</div>
+                <div className="missed-note">
+                  Пропущенный {c.video ? 'видео' : ''} звонок
+                </div>
+              </div>
+              <button
+                className="missed-close"
+                title="Скрыть"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setMissedCalls((prev) => prev.filter((x) => x.id !== c.id))
+                  api.readMissedCall(c.id).catch(() => {})
+                }}
+              >
+                <IconClose width={16} height={16} />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
 
       {groupCall && (

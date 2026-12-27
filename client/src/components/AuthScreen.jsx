@@ -1,11 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { api } from '../api'
 import { IconBrandMark, IconArrowLeft, IconClose } from './Icons.jsx'
+import { COUNTRIES, searchCountries, formatByCountry, fullNumber, maxLen } from '../countries.js'
 
 // Экран входа: телефон → код из SMS → создание профиля, плюс OAuth-провайдеры
 export default function AuthScreen({ onAuthed }) {
   const [step, setStep] = useState('phone') // phone | code | profile
   const [phone, setPhone] = useState('')
+  // Страна номера: РФ по умолчанию, выбор раскрывается отдельным списком.
+  const [country, setCountry] = useState(COUNTRIES[0])
+  const [countryOpen, setCountryOpen] = useState(false)
+  const [countryQuery, setCountryQuery] = useState('')
   const [code, setCode] = useState('')
   const [demoCode, setDemoCode] = useState(null)
   const [ttl, setTtl] = useState(0)
@@ -55,23 +60,39 @@ export default function AuthScreen({ onAuthed }) {
 
   const formatInput = (raw) => {
     let d = raw.replace(/\D/g, '')
-    if (d.startsWith('8')) d = '7' + d.slice(1)
-    if (d && !d.startsWith('7')) d = '7' + d
-    d = d.slice(0, 11)
-    if (d.length <= 1) return '+' + d
-    let out = '+7'
-    if (d.length > 1) out += ' (' + d.slice(1, 4)
-    if (d.length >= 4) out += ') ' + d.slice(4, 7)
-    if (d.length >= 7) out += '-' + d.slice(7, 9)
-    if (d.length >= 9) out += '-' + d.slice(9, 11)
-    return out
+    // Российский «8» — это просто 7 с другим первым циклом.
+    if (country.dial === '7' && d.startsWith('8')) d = '7' + d.slice(1)
+    // Если номер введён без кода страны, дописываем его вперёд.
+    if (d && !d.startsWith(country.dial)) d = country.dial + d
+    d = d.slice(0, country.dial.length + maxLen(country))
+    return formatByCountry(d, country)
   }
 
-  const askCode = async () => {
+  // Полный номер для отправки на сервер: E.164 с кодом выбранной страны.
+  const numberDigits = () => phone.replace(/\D/g, '')
+  const numberReady = () => numberDigits().length >= country.dial.length + 6
+  const submitNumber = () => askCode(fullNumber(numberDigits(), country))
+
+  // Меню стран закрывается кликом вне и Esc: иначе оно остаётся поверх формы.
+  useEffect(() => {
+    if (!countryOpen) return
+    const onDown = (e) => {
+      if (!e.target.closest?.('.country-picker')) setCountryOpen(false)
+    }
+    const onKey = (e) => { if (e.key === 'Escape') setCountryOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [countryOpen])
+
+  const askCode = async (number) => {
     setError('')
     setBusy(true)
     try {
-      const res = await api.sendCode(phone)
+      const res = await api.sendCode(number || fullNumber(numberDigits(), country))
       setDemoCode(res.demo_code || null)
       setCode('')
       setStep('code')
@@ -88,7 +109,7 @@ export default function AuthScreen({ onAuthed }) {
     setError('')
     setBusy(true)
     try {
-      const res = await api.verifyCode(phone, value)
+      const res = await api.verifyCode(fullNumber(numberDigits(), country), value)
       if (res.needs_profile) {
         if (res.deleted_account) {
           setDeletedInfo(res)
@@ -122,7 +143,7 @@ export default function AuthScreen({ onAuthed }) {
     if (!name.trim()) return setError('Укажите имя')
     setBusy(true)
     try {
-      const res = await api.register({ phone, name: name.trim(), username, bio })
+      const res = await api.register({ phone: fullNumber(numberDigits(), country), name: name.trim(), username, bio })
       onAuthed(res.token, res.user)
     } catch (e) {
       setError(e.message)
@@ -199,17 +220,64 @@ export default function AuthScreen({ onAuthed }) {
             ) : (
               <>
                 <p>Введите номер телефона — мы отправим SMS с кодом подтверждения.</p>
-                <input
-                  className="search-input"
-                  style={{ width: '100%', marginBottom: 12, textAlign: 'center', fontSize: 17 }}
-                  placeholder="+7 (999) 123-45-67"
-                  inputMode="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(formatInput(e.target.value))}
-                  onKeyDown={(e) => e.key === 'Enter' && phone.replace(/\D/g, '').length >= 11 && askCode()}
-                />
+                <div className="phone-row">
+                  {/* Код страны: кнопка открывает список с поиском, потому что
+                      стран много и скроллить весь список неудобно. */}
+                  <div className="country-picker">
+                    <button
+                      type="button"
+                      className="country-btn"
+                      onClick={() => { setCountryOpen((v) => !v); setCountryQuery('') }}
+                      title="Выбрать страну"
+                    >
+                      <span className="country-flag">{country.flag}</span>
+                      <span className="country-dial">+{country.dial}</span>
+                      <span className="country-caret">▾</span>
+                    </button>
+                    {countryOpen && (
+                      <div className="country-menu">
+                        <input
+                          className="search-input country-search"
+                          autoFocus
+                          placeholder="Поиск страны или код"
+                          value={countryQuery}
+                          onChange={(e) => setCountryQuery(e.target.value)}
+                        />
+                        <div className="country-list">
+                          {searchCountries(countryQuery).map((c, i) => (
+                            <button
+                              key={c.name + c.dial + i}
+                              type="button"
+                              className={`country-item ${c.dial === country.dial && c.name === country.name ? 'active' : ''}`}
+                              onClick={() => {
+                                setCountry(c)
+                                setPhone(formatByCountry(c.dial, c))
+                                setCountryOpen(false)
+                              }}
+                            >
+                              <span className="country-flag">{c.flag}</span>
+                              <span className="country-name">{c.name}</span>
+                              <span className="country-code">+{c.dial}</span>
+                            </button>
+                          ))}
+                          {!searchCountries(countryQuery).length && (
+                            <div className="country-empty">Страна не найдена</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    className="search-input phone-input"
+                    placeholder={country.dial === '7' ? '999 123-45-67' : 'Номер'}
+                    inputMode="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(formatInput(e.target.value))}
+                    onKeyDown={(e) => e.key === 'Enter' && numberReady() && submitNumber()}
+                  />
+                </div>
                 {error && <div className="auth-error">{error}</div>}
-                <button className="auth-primary" disabled={busy || phone.replace(/\D/g, '').length < 11} onClick={askCode}>
+                <button className="auth-primary" disabled={busy || !numberReady()} onClick={submitNumber}>
                   {busy ? 'Отправляем…' : 'Получить код по SMS'}
                 </button>
               </>

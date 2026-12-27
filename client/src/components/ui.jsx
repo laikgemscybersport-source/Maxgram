@@ -331,9 +331,105 @@ export function MessageMenu({ menu, onClose, onAction, noCopy }) {
   )
 }
 
+/* ==================== РЕАКЦИИ ==================== */
+
+// Набор эмодзи совпадает с серверным REACTION_EMOJI: иначе клиент предложит
+// то, что сервер отклонит.
+const REACTIONS = ['👍', '❤️', '🔥', '😂', '😮', '😢', '🙏', '👏']
+
+function ReactionBar({ msg, onReaction }) {
+  const [open, setOpen] = useState(false)
+  const list = msg.reactions || []
+  // Кнопка «+» показывается, пока панель не открыта: иначе непонятно, как
+  // добавить новую реакцию к уже стоящим.
+  return (
+    <div className="reaction-bar">
+      {list.map((r) => (
+        <button
+          key={r.emoji}
+          className={`reaction-chip ${r.mine ? 'mine' : ''}`}
+          onClick={(e) => { e.stopPropagation(); onReaction?.(msg, r.emoji) }}
+          title={r.mine ? 'Убрать реакцию' : 'Поставить реакцию'}
+        >
+          <span className="reaction-emoji">{r.emoji}</span>
+          {r.count > 0 && <span className="reaction-count">{r.count}</span>}
+        </button>
+      ))}
+      <button
+        className="reaction-add"
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v) }}
+        title="Добавить реакцию"
+      >
+        <IconEmoji width={16} height={16} />
+      </button>
+      {open && (
+        <div className="reaction-picker" onClick={(e) => e.stopPropagation()}>
+          {REACTIONS.map((emoji) => (
+            <button
+              key={emoji}
+              className="reaction-pick"
+              onClick={() => { onReaction?.(msg, emoji); setOpen(false) }}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ==================== ОПРОС ==================== */
+
+function PollBubble({ msg, onVote }) {
+  const poll = msg.poll
+  if (!poll) return <span className="msg-text">{msg.content}</span>
+  const total = poll.total || poll.options.reduce((s, o) => s + (o.count || 0), 0)
+  return (
+    <div className="poll">
+      <div className="poll-question">{poll.question}</div>
+      {poll.options.map((o) => {
+        const pct = total ? Math.round((o.count / total) * 100) : 0
+        return (
+          <button
+            key={o.id}
+            className={`poll-option ${o.mine ? 'mine' : ''}`}
+            onClick={() => onVote?.(msg, o.id)}
+          >
+            <span className="poll-fill" style={{ width: pct + '%' }} />
+            <span className="poll-label">
+              <span className="poll-mark">{o.mine ? '✓' : ''}</span>
+              {o.text}
+            </span>
+            <span className="poll-pct">{pct}%</span>
+          </button>
+        )
+      })}
+      <div className="poll-foot">
+        {total} {total === 1 ? 'голос' : total < 5 ? 'голоса' : 'голосов'}
+        {poll.anonymous ? ' · анонимный' : ''}
+      </div>
+    </div>
+  )
+}
+
+/* ==================== СТАТЬЯ ==================== */
+
+function ArticleBubble({ msg }) {
+  const a = msg.article
+  if (!a) return <span className="msg-text">{msg.content}</span>
+  return (
+    <div className="article-card">
+      {a.cover && <img className="article-cover" src={mediaUrl(a.cover)} alt="" />}
+      <div className="article-title">{a.title}</div>
+      <div className="article-text">{a.content}</div>
+    </div>
+  )
+}
+
 /* ==================== СПИСОК СООБЩЕНИЙ ==================== */
 
-function BubbleContent({ msg, out, onOpenMedia, onOpenContact }) {
+function BubbleContent({ msg, out, onOpenMedia, onOpenContact, onVote }) {
   switch (msg.kind) {
     case 'photo':
     case 'video':
@@ -352,6 +448,10 @@ function BubbleContent({ msg, out, onOpenMedia, onOpenContact }) {
       return <EventBubble msg={msg} />
     case 'call':
       return <CallBubble msg={msg} out={out} />
+    case 'poll':
+      return <PollBubble msg={msg} onVote={onVote} />
+    case 'article':
+      return <ArticleBubble msg={msg} />
     default:
       return <span className="msg-text">{msg.content}</span>
   }
@@ -361,10 +461,12 @@ const isBubble = (m) => !m.kind || m.kind === 'text' || m.kind === 'voice' || m.
 
 export function MessageList({
   messages, meId, usersById, chat, pin, onOpenMedia, onOpenContact,
-  onMenu, selected, onToggleSelect, noCopy, onUnpin,
+  onMenu, selected, onToggleSelect, noCopy, onUnpin, onReaction, onVote,
 }) {
   const wrap = useRef(null)
   const isChannel = !!chat?.is_channel
+  // Сообщество — группа или канал: там доступны реакции и опросы.
+  const isCommunity = !!chat?.is_group || isChannel
   const canPin = !!chat?.is_admin
   const ids = useMemo(() => new Set((selected || []).map((m) => m.id)), [selected])
 
@@ -451,7 +553,12 @@ export function MessageList({
                 </div>
               </div>
             )}
-            <BubbleContent msg={m} out={out} onOpenMedia={onOpenMedia} onOpenContact={onOpenContact} />
+            <BubbleContent msg={m} out={out} onOpenMedia={onOpenMedia} onOpenContact={onOpenContact} onVote={onVote} />
+            {/* Реакции — только под фото и видео в сообществах: в личке и на
+                тексте они не нужны, а панель занимает место. */}
+            {isCommunity && (m.kind === 'photo' || m.kind === 'video') && (
+              <ReactionBar msg={m} onReaction={onReaction} />
+            )}
             <span className="msg-meta">
               {m.edited_at && <span className="msg-edited">ред.</span>}
               {isChannel && m.views != null && (

@@ -85,6 +85,10 @@ const chatSettings = {};      // chat_key -> { userId: { wallpaper, no_copy, mut
 const stories = {};           // userId -> [story]
 const invites = {};           // code -> { code, chat_key, creator_id, uses, created_at }
 const chatEvents = {};        // chat_key -> [{ id, type, actor_id, text, at }]
+/* Пропущенные звонки: userId -> [{ id, from_id, video, at, read }].
+   Нужны, чтобы звонок офлайн-пользователю не терялся: как только он
+  подключится, мы отдадим список и покажем в чате. */
+const missedCalls = {};
 const groupCalls = {};        // call_id -> { id, chat_key, host_id, video, members, started_at }
 const sockets = new Map();    // userId -> Set<ws>
 const sessions = new Map();   // token -> userId
@@ -267,6 +271,7 @@ function persist() {
     version: 1,
     saved_at: new Date().toISOString(),
     users, groups, channels, chats, pins, chatSettings, stories, invites, chatEvents,
+    missedCalls,
     friends, friendRequests, deletedPhones,
     blocks: Object.fromEntries(Object.entries(blocks).map(([uid, set]) => [uid, Array.from(set)])),
     // Режим сервера («частный»/«публичный») переключается в интерфейсе, поэтому
@@ -296,6 +301,7 @@ if (DATA_FILE && fs.existsSync(DATA_FILE)) {
     replaceAll(stories, saved.stories);
     replaceAll(invites, saved.invites);
     replaceAll(chatEvents, saved.chatEvents);
+    replaceAll(missedCalls, saved.missedCalls);
     replaceAll(friends, saved.friends);
     replaceAll(friendRequests, saved.friendRequests);
     replaceAll(deletedPhones, saved.deletedPhones);
@@ -576,16 +582,64 @@ function settingsOf(key, userId) {
   return chatSettings[key][userId];
 }
 
+/* ---------- Реакции ----------
+   Храним как { emoji: [userId] } прямо в сообщении. Клиенту отдаём
+   агрегированный вид: сколько голосов и поставил ли я — иначе список
+   пользователей раздувает ответы на длинных лентах. */
+const REACTION_EMOJI = ['👍', '❤️', '🔥', '😂', '😮', '😢', '🙏', '👏'];
+
+function reactionsView(m, meId) {
+  const raw = m.reactions || {};
+  const out = [];
+  for (const emoji of Object.keys(raw)) {
+    const ids = raw[emoji] || [];
+    if (!ids.length) continue;
+    out.push({ emoji, count: ids.length, mine: !!meId && ids.includes(meId) });
+  }
+  // Порядок стабильный: по количеству, потом по списку доступных — чтобы
+  // панель не прыгала при каждом голосе.
+  out.sort((a, b) => b.count - a.count || REACTION_EMOJI.indexOf(a.emoji) - REACTION_EMOJI.indexOf(b.emoji));
+  return out;
+}
+
 function publicMessage(m, meId, key) {
   if (!m) return m;
   const out = { ...m };
   delete out.viewed_by; // внутренний список зрителей, клиенту показываем только счётчик
+  out.reactions = reactionsView(m, meId);
+  // Опрос тоже отдаём в «зрительском» виде: имена голосовавших для анонимного
+  // опроса не нужны, а для обычного — только список без служебных полей.
+  if (m.poll) out.poll = pollView(m, meId);
   if (key && key.startsWith('c:')) {
     const s = settingsOf(key, meId || 'anon');
     const readAt = s.last_read_at;
     out.read = !readAt || Date.parse(m.created_at) <= Date.parse(readAt);
   }
   return out;
+}
+
+function pollView(m, meId) {
+  const p = m.poll;
+  if (!p) return null;
+  const options = (p.options || []).map((o) => {
+    const votes = o.votes || [];
+    return {
+      id: o.id,
+      text: o.text,
+      count: votes.length,
+      mine: !!meId && votes.includes(meId),
+      // Для неанонимных опросов можно показать, кто голосовал.
+      voters: p.anonymous ? undefined : votes.map((id) => users[id]?.name || 'Участник'),
+    };
+  });
+  const total = options.reduce((sum, o) => sum + o.count, 0);
+  return {
+    question: p.question,
+    anonymous: !!p.anonymous,
+    multiple: !!p.multiple,
+    options,
+    total,
+  };
 }
 
 /* ---------- Права доступа ---------- */
@@ -656,6 +710,8 @@ const PREVIEW = {
   contact: '👤 Контакт',
   event: '📅 Мероприятие',
   call: '📞 Звонок',
+  poll: '📊 Опрос',
+  article: '📝 Статья',
 };
 
 function previewText(m) {
@@ -665,6 +721,8 @@ function previewText(m) {
   if (m.kind === 'event') return PREVIEW.event + ' ' + (m.event?.title || '');
   if (m.kind === 'contact') return PREVIEW.contact + ' ' + (m.contact?.name || '');
   if (m.kind === 'call') return m.content || PREVIEW.call;
+  if (m.kind === 'poll') return (PREVIEW.poll + ' ' + (m.poll?.question || '')).trim();
+  if (m.kind === 'article') return (PREVIEW.article + ' ' + (m.article?.title || '')).trim();
   return PREVIEW[m.kind] || m.content || '';
 }
 
@@ -1680,6 +1738,25 @@ app.get('/api/auth/providers', (_req, res) => {
 
 /* Переключение режима сервера. Меняется в интерфейсе («Профиль → Доступ по сети»)
    и переживает перезапуск: значение лежит в DATA_FILE. */
+app.get('/api/missed-calls', auth, (req, res) => {
+  res.json({ missed: missedCallsOf(req.userId) });
+});
+
+app.post('/api/missed-calls/:id/read', auth, (req, res) => {
+  const list = missedCalls[req.userId] || [];
+  const item = list.find((c) => c.id === req.params.id);
+  if (!item) return res.status(404).json({ error: 'Запись не найдена' });
+  item.read = true;
+  persist();
+  res.json({ ok: true });
+});
+
+app.post('/api/missed-calls/read-all', auth, (req, res) => {
+  for (const c of missedCalls[req.userId] || []) c.read = true;
+  persist();
+  res.json({ ok: true });
+});
+
 app.get('/api/server-mode', auth, (req, res) => {
   res.json({
     mode: serverModeSetting,
@@ -1836,12 +1913,12 @@ app.get('/api/chats/:key/messages', auth, (req, res) => {
 });
 
 app.post('/api/messages', auth, (req, res) => {
-  const { chat_key, content, kind = 'text', media, location, contact, event, reply_to, forwarded_from } = req.body;
+  const { chat_key, content, kind = 'text', media, location, contact, event, poll, article, reply_to, forwarded_from } = req.body;
   if (!chat_key) return res.status(400).json({ error: 'Не указан чат' });
   if (!canAccess(req.userId, chat_key, { write: true })) return res.status(403).json({ error: 'Нет доступа к чату' });
   if (!canPost(req.userId, chat_key)) return res.status(403).json({ error: 'Публиковать в этом чате могут только администраторы' });
 
-  const type = ['text','photo','video','file','audio','voice','location','contact','event','circle','call'].includes(kind) ? kind : 'text';
+  const type = ['text','photo','video','file','audio','voice','location','contact','event','circle','call','poll','article'].includes(kind) ? kind : 'text';
   const text = typeof content === 'string' ? content.trim().slice(0, 4000) : '';
 
   // В личный диалог заблокировать не пустим: ни писать, ни звонить.
@@ -1854,10 +1931,48 @@ app.post('/api/messages', auth, (req, res) => {
 
   if (type === 'text' && !text) return res.status(400).json({ error: 'Пустое сообщение' });
   // Звонок обслуживается только текстом-описанием, вложения у него нет
-  if (type !== 'text' && type !== 'call' && !media && !location && !contact && !event) {
+  if (type !== 'text' && type !== 'call' && !media && !location && !contact && !event && !poll && !article) {
     return res.status(400).json({ error: 'Нет содержимого сообщения' });
   }
   if (type === 'call' && !text) return res.status(400).json({ error: 'Нужно описание звонка' });
+
+  // Опрос и статья — только в сообществах: в личке и «избранном» они бессмысленны.
+  if ((type === 'poll' || type === 'article') && !chat_key.startsWith('g:') && !chat_key.startsWith('c:')) {
+    return res.status(400).json({ error: 'Опросы и статьи доступны только в группах и каналах' });
+  }
+
+  // Нормализуем опрос: вопрос обязателен, варианты — от двух до десяти.
+  let pollData = null;
+  if (type === 'poll') {
+    const q = String(poll?.question || '').trim().slice(0, 300);
+    // Вариант может прийти строкой (из формы) или объектом (при повторной
+    // отправке уже нормализованного сообщения) — принимаем оба вида.
+    const opts = Array.isArray(poll?.options)
+      ? poll.options
+          .map((o) => String(o && typeof o === 'object' ? (o.text ?? '') : (o || '')).trim().slice(0, 120))
+          .filter(Boolean)
+          .slice(0, 10)
+      : [];
+    if (!q) return res.status(400).json({ error: 'Укажите вопрос опроса' });
+    if (opts.length < 2) return res.status(400).json({ error: 'Нужно минимум два варианта' });
+    pollData = {
+      question: q,
+      options: opts.map((text, i) => ({ id: 'o' + i, text, votes: [] })),
+      // Анонимный опрос: имена проголосовавших не показываем никому.
+      anonymous: poll?.anonymous !== false,
+      multiple: !!poll?.multiple,
+    };
+  }
+
+  // Статья: заголовок + текст, плюс необязательная обложка.
+  let articleData = null;
+  if (type === 'article') {
+    const title = String(article?.title || '').trim().slice(0, 200);
+    const body = String(article?.content || '').trim().slice(0, 10000);
+    if (!title) return res.status(400).json({ error: 'Укажите заголовок статьи' });
+    if (!body) return res.status(400).json({ error: 'Текст статьи пуст' });
+    articleData = { title, content: body, cover: article?.cover || null };
+  }
 
   if (!chats[chat_key]) chats[chat_key] = [];
 
@@ -1886,6 +2001,8 @@ app.post('/api/messages', auth, (req, res) => {
     location: location || null,
     contact: contact || null,
     event: event || null,
+    poll: pollData,
+    article: articleData,
     reply_to: reply ? reply.id : null,
     reply_ref: reply,
     forwarded_from: forwarded_from && (forwarded_from.name || forwarded_from.username)
@@ -1948,6 +2065,82 @@ app.post('/api/messages/:id/pin', auth, (req, res) => {
   const payload = { type: 'pin', chat_key: key, pin: req.body.remove ? null : { ...pins[key] }, message: req.body.remove ? null : publicMessage(msg, null, key) };
   broadcastTo(membersOf(key), payload);
   res.json({ ok: true, pin: req.body.remove ? null : pins[key] });
+});
+
+app.post('/api/messages/:id/reactions', auth, (req, res) => {
+  const key = decodeURIComponent(String(req.body.chat_key || ''));
+  const msg = findMessage(key, req.params.id);
+  if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
+  if (!canAccess(req.userId, key, { write: true })) return res.status(403).json({ error: 'Нет доступа к чату' });
+
+  // Реакции нужны только в группах и каналах: в личке это просто сердечки
+  // под своим же сообщением, там они не несут смысла.
+  if (!key.startsWith('g:') && !key.startsWith('c:')) {
+    return res.status(400).json({ error: 'Реакции доступны только в группах и каналах' });
+  }
+  // И только на фото и видео: текстовые сообщения в лентах и без этого читаются.
+  if (msg.kind !== 'photo' && msg.kind !== 'video') {
+    return res.status(400).json({ error: 'Реакции можно ставить только на фото и видео' });
+  }
+
+  const emoji = String(req.body.emoji || '');
+  if (!REACTION_EMOJI.includes(emoji)) {
+    return res.status(400).json({ error: 'Недопустимая реакция' });
+  }
+
+  if (!msg.reactions) msg.reactions = {};
+  if (!Array.isArray(msg.reactions[emoji])) msg.reactions[emoji] = [];
+
+  const list = msg.reactions[emoji];
+  const idx = list.indexOf(req.userId);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(req.userId);
+  if (!list.length) delete msg.reactions[emoji];
+
+  const view = reactionsView(msg, req.userId);
+  // Всем участникам — с их собственным «mine», поэтому считаем для каждого.
+  for (const id of membersOf(key)) {
+    send(id, {
+      type: 'reaction',
+      chat_key: key,
+      message_id: msg.id,
+      reactions: reactionsView(msg, id),
+    });
+  }
+  persist();
+  res.json({ ok: true, message_id: msg.id, reactions: view });
+});
+
+app.post('/api/messages/:id/vote', auth, (req, res) => {
+  const key = decodeURIComponent(String(req.body.chat_key || ''));
+  const msg = findMessage(key, req.params.id);
+  if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
+  if (!canAccess(req.userId, key, { write: true })) return res.status(403).json({ error: 'Нет доступа к чату' });
+  if (msg.kind !== 'poll' || !msg.poll) return res.status(400).json({ error: 'Это не опрос' });
+
+  const optId = String(req.body.option_id || '');
+  const opt = (msg.poll.options || []).find((o) => o.id === optId);
+  if (!opt) return res.status(400).json({ error: 'Вариант не найден' });
+
+  // Голос — один на человека, если опрос не «множественный». Повторный клик
+  // по тому же варианту снимает голос, по другому — переносит его.
+  const voted = opt.votes.includes(req.userId);
+  if (msg.poll.multiple) {
+    if (voted) opt.votes = opt.votes.filter((id) => id !== req.userId);
+    else opt.votes.push(req.userId);
+  } else {
+    for (const o of msg.poll.options) {
+      o.votes = o.votes.filter((id) => id !== req.userId);
+    }
+    if (!voted) opt.votes.push(req.userId);
+  }
+
+  const view = pollView(msg, req.userId);
+  for (const id of membersOf(key)) {
+    send(id, { type: 'poll', chat_key: key, message_id: msg.id, poll: pollView(msg, id) });
+  }
+  persist();
+  res.json({ ok: true, message_id: msg.id, poll: view });
 });
 
 app.post('/api/messages/forward', auth, (req, res) => {
@@ -2556,6 +2749,40 @@ app.get('/api/discover', auth, (req, res) => {
    из точек, где меняются участники или настройки, и отдаётся отдельным
    эндпоинтом. Хранится в памяти и в DATA_FILE наравне с остальным состоянием. */
 
+/* ---------- Пропущенные звонки ----------
+   Запись ведём для звонящего в его историю тоже: «кому я звонил без ответа»
+   полезно, когда человек звонит одному и тому же контакту повторно. */
+function recordMissedCall(toId, fromId, video) {
+  if (!toId || !fromId || toId === fromId) return;
+  if (!missedCalls[toId]) missedCalls[toId] = [];
+  // Дубли одного и того же звонка (переподключение, повторный offer) схлопываем.
+  const recent = missedCalls[toId][missedCalls[toId].length - 1];
+  if (recent && recent.from_id === fromId && Date.now() - new Date(recent.at).getTime() < 30000) return;
+  missedCalls[toId].push({
+    id: uuidv4(),
+    from_id: fromId,
+    video: !!video,
+    at: new Date().toISOString(),
+    read: false,
+  });
+  if (missedCalls[toId].length > 100) missedCalls[toId] = missedCalls[toId].slice(-100);
+}
+
+function missedCallsOf(userId) {
+  return (missedCalls[userId] || []).map((c) => {
+    const u = users[c.from_id];
+    return {
+      id: c.id,
+      from_id: c.from_id,
+      name: u ? u.name : 'Удалённый аккаунт',
+      avatar: u ? u.avatar : null,
+      video: c.video,
+      at: c.at,
+      read: c.read,
+    };
+  });
+}
+
 function logEvent(key, type, actorId, text) {
   if (!key || (!key.startsWith('g:') && !key.startsWith('c:'))) return null;
   if (!chatEvents[key]) chatEvents[key] = [];
@@ -2925,6 +3152,13 @@ function handleSocket(ws, req) {
   }
   ws.send(JSON.stringify({ type: 'users', users: usersSnapshot(userId) }));
 
+  // Пропущенные звонки отдаём при подключении: человек, который был офлайн,
+  // узнаёт о них сразу, а не когда сам об этом вспомнит.
+  const missed = missedCallsOf(userId).filter((c) => !c.read);
+  if (missed.length) {
+    ws.send(JSON.stringify({ type: 'missed_calls', missed }));
+  }
+
   ws.on('message', (raw) => {
     let data;
     try { data = JSON.parse(raw.toString()); } catch { return; }
@@ -2981,7 +3215,10 @@ function handleSocket(ws, req) {
         };
         if (data.action === 'offer') {
           if (!isOnline(to)) {
-            send(userId, { type: 'call', action: 'unreachable', call_id: data.call_id, to });
+            // Абонент офлайн: звонок не теряем, а кладём в пропущенные. Когда
+            // он подключится, увидит, что ему звонили, и сможет перезвонить.
+            recordMissedCall(to, userId, !!data.video);
+            send(userId, { type: 'call', action: 'missed', call_id: data.call_id, to });
             break;
           }
         }

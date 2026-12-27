@@ -6,21 +6,34 @@ import { StaticMap } from './MediaMessage.jsx'
 import {
   IconPhoto, IconFile, IconPin, IconCamera, IconCircle, IconUserPlus,
   IconCalendar, IconClose, IconMic, IconSend,
+  IconDocument, IconPoll, IconArticle,
 } from './Icons.jsx'
 import { Avatar, colorFor, initials } from './ui.jsx'
 import { DevicePicker, useDeviceList } from './DeviceSelector.jsx'
 
 /* ==================== Меню вложений ==================== */
 
-export function AttachMenu({ onPick, onClose }) {
-  const items = [
-    { k: 'photo', label: 'Фото или видео', icon: <IconPhoto width={22} height={22} />, color: '#e17076' },
-    { k: 'file', label: 'Файл', icon: <IconFile width={22} height={22} />, color: '#7b68ee' },
-    { k: 'circle', label: 'Видеокружок', icon: <IconCircle width={22} height={22} />, color: '#f0a500' },
-    { k: 'location', label: 'Геолокация', icon: <IconPin width={22} height={22} />, color: '#4fb3a9' },
-    { k: 'contact', label: 'Контакт', icon: <IconUserPlus width={22} height={22} />, color: '#3390ec' },
-    { k: 'event', label: 'Мероприятие', icon: <IconCalendar width={22} height={22} />, color: '#2bb673' },
-  ]
+export function AttachMenu({ onPick, onClose, community }) {
+  // В группах и каналах набор другой: документ, опрос и статья — то, что
+  // публикуют в сообществах. В личке они не нужны, поэтому не показываем.
+  const items = community
+    ? [
+        { k: 'photo', label: 'Фото или видео', icon: <IconPhoto width={22} height={22} />, color: '#e17076' },
+        { k: 'file', label: 'Документ', icon: <IconDocument width={22} height={22} />, color: '#7b68ee' },
+        { k: 'poll', label: 'Опрос', icon: <IconPoll width={22} height={22} />, color: '#4fb3a9' },
+        { k: 'article', label: 'Статья', icon: <IconArticle width={22} height={22} />, color: '#f0a500' },
+        { k: 'circle', label: 'Видеокружок', icon: <IconCircle width={22} height={22} />, color: '#3390ec' },
+        { k: 'location', label: 'Геолокация', icon: <IconPin width={22} height={22} />, color: '#2bb673' },
+        { k: 'event', label: 'Мероприятие', icon: <IconCalendar width={22} height={22} />, color: '#e17076' },
+      ]
+    : [
+        { k: 'photo', label: 'Фото или видео', icon: <IconPhoto width={22} height={22} />, color: '#e17076' },
+        { k: 'file', label: 'Файл', icon: <IconFile width={22} height={22} />, color: '#7b68ee' },
+        { k: 'circle', label: 'Видеокружок', icon: <IconCircle width={22} height={22} />, color: '#f0a500' },
+        { k: 'location', label: 'Геолокация', icon: <IconPin width={22} height={22} />, color: '#4fb3a9' },
+        { k: 'contact', label: 'Контакт', icon: <IconUserPlus width={22} height={22} />, color: '#3390ec' },
+        { k: 'event', label: 'Мероприятие', icon: <IconCalendar width={22} height={22} />, color: '#2bb673' },
+      ]
 
   return (
     <>
@@ -423,6 +436,119 @@ export function EventComposer({ onCancel, onSend }) {
       <textarea className="search-input" placeholder="Описание" value={ev.note} onChange={set('note')} rows={3} style={{ resize: 'vertical' }} maxLength={500} />
       <button className="auth-primary" disabled={!ev.title.trim() || !ev.start} onClick={submit}>
         <IconCalendar width={18} height={18} /> Отправить приглашение
+      </button>
+    </Modal>
+  )
+}
+
+/* ==================== Опрос ==================== */
+
+export function PollComposer({ onCancel, onSend }) {
+  const [question, setQuestion] = useState('')
+  // Два варианта по умолчанию: меньше двух опрос не имеет смысла.
+  const [options, setOptions] = useState(['', ''])
+  const [anonymous, setAnonymous] = useState(true)
+  const [multiple, setMultiple] = useState(false)
+
+  const setOpt = (i) => (e) => {
+    const next = options.slice()
+    next[i] = e.target.value
+    setOptions(next)
+  }
+  const addOpt = () => { if (options.length < 10) setOptions([...options, '']) }
+  const removeOpt = (i) => {
+    if (options.length <= 2) return
+    setOptions(options.filter((_, idx) => idx !== i))
+  }
+  const ready = question.trim() && options.filter((o) => o.trim()).length >= 2
+
+  const submit = () => {
+    if (!ready) return
+    onSend({
+      question: question.trim(),
+      options: options.map((o) => o.trim()).filter(Boolean),
+      anonymous,
+      multiple,
+    })
+    onCancel()
+  }
+
+  return (
+    <Modal title="Новый опрос" onClose={onCancel}>
+      <input
+        className="search-input"
+        placeholder="Вопрос *"
+        value={question}
+        onChange={(e) => setQuestion(e.target.value)}
+        maxLength={300}
+      />
+      {options.map((o, i) => (
+        <div key={i} className="poll-row">
+          <input
+            className="search-input"
+            placeholder={`Вариант ${i + 1}`}
+            value={o}
+            onChange={setOpt(i)}
+            maxLength={120}
+          />
+          {options.length > 2 && (
+            <button className="icon-btn" title="Убрать вариант" onClick={() => removeOpt(i)}>
+              <IconClose width={16} height={16} />
+            </button>
+          )}
+        </div>
+      ))}
+      {options.length < 10 && (
+        <button className="link-btn" onClick={addOpt}>+ Добавить вариант</button>
+      )}
+      <label className="check-row">
+        <input type="checkbox" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} />
+        Анонимный опрос
+      </label>
+      <label className="check-row">
+        <input type="checkbox" checked={multiple} onChange={(e) => setMultiple(e.target.checked)} />
+        Можно выбрать несколько вариантов
+      </label>
+      <button className="auth-primary" disabled={!ready} onClick={submit}>
+        <IconPoll width={18} height={18} /> Опубликовать опрос
+      </button>
+    </Modal>
+  )
+}
+
+/* ==================== Статья ==================== */
+
+export function ArticleComposer({ onCancel, onSend }) {
+  const [title, setTitle] = useState('')
+  const [content, setContent] = useState('')
+  const ready = title.trim() && content.trim()
+
+  const submit = () => {
+    if (!ready) return
+    onSend({ title: title.trim(), content: content.trim() })
+    onCancel()
+  }
+
+  return (
+    <Modal title="Новая статья" onClose={onCancel}>
+      <input
+        className="search-input"
+        placeholder="Заголовок *"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        maxLength={200}
+      />
+      <textarea
+        className="search-input"
+        placeholder="Текст статьи *"
+        value={content}
+        onChange={(e) => setContent(e.target.value)}
+        rows={8}
+        style={{ resize: 'vertical' }}
+        maxLength={10000}
+      />
+      <button className="auth-primary" disabled={!ready} onClick={submit}>
+        <IconArticle width={18} height={18} /> Опубликовать статью
       </button>
     </Modal>
   )

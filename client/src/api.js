@@ -129,6 +129,12 @@ export const api = {
     request(`/messages/${id}/pin`, { method: 'POST', body: JSON.stringify({ chat_key: chatKey, remove: !!remove }) }),
   forwardMessages: (messageIds, chatKeys) =>
     request('/messages/forward', { method: 'POST', body: JSON.stringify({ message_ids: messageIds, chat_keys: chatKeys }) }),
+  // Реакции: эмодзи переключается — повторный клик снимает голос.
+  toggleReaction: (id, chatKey, emoji) =>
+    request(`/messages/${id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chatKey, emoji }) }),
+  // Голос в опросе: option_id — вариант, за который голосуем.
+  votePoll: (id, chatKey, optionId) =>
+    request(`/messages/${id}/vote`, { method: 'POST', body: JSON.stringify({ chat_key: chatKey, option_id: optionId }) }),
   markRead: (chatKey) => request(`/chats/${encodeURIComponent(chatKey)}/read`, { method: 'POST', body: '{}' }),
 
   createGroup: (payload) => request('/groups', { method: 'POST', body: JSON.stringify(payload) }),
@@ -212,6 +218,11 @@ export const api = {
   removeFriend: (friendId) => request(`/friends/${friendId}`, { method: 'DELETE' }),
   incomingRequests: () => request('/friends/requests/incoming'),
   outgoingRequests: () => request('/friends/requests/outgoing'),
+
+  // ---------- Пропущенные звонки ----------
+  getMissedCalls: () => request('/missed-calls'),
+  readMissedCall: (id) => request(`/missed-calls/${id}/read`, { method: 'POST', body: '{}' }),
+  readAllMissedCalls: () => request('/missed-calls/read-all', { method: 'POST', body: '{}' }),
 
   // ---------- Режим сервера ----------
   getServerMode: () => request('/server-mode'),

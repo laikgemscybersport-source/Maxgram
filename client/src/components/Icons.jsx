@@ -502,3 +502,47 @@ export const IconScreenShare = (p) => (
     <path d="M9.5 10.5 12 8l2.5 2.5" />
   </svg>
 )
+
+/* Эффекты камеры: четыре фигуры вместо привычной «wand» — так они выглядят
+  в интерфейсе, который просили повторить. */
+export const IconEffects = (p) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="3" width="7" height="7" rx="2" />
+    <path d="M17.5 3.2l2.6 4.4a1 1 0 0 1-.87 1.5h-5.2a1 1 0 0 1-.86-1.5l2.6-4.4a1 1 0 0 1 1.73 0z" />
+    <circle cx="6.5" cy="17.5" r="3.5" />
+    <path d="M17.5 14v7M14 17.5h7" />
+  </svg>
+)
+
+/* Освещение лица: фонарь с лучами. */
+export const IconLight = (p) => (
+  <svg {...base} {...p}>
+    <path d="M14.5 4.2l5.3 5.3a2 2 0 0 1 0 2.8l-4.8 4.8a2 2 0 0 1-2.8 0L6.9 11.8a2 2 0 0 1 0-2.8l4.8-4.8a2 2 0 0 1 2.8 0z" />
+    <path d="M4 13.5l2.5 2.5" />
+    <path d="M12 2.5v2M19 4l-1.4 1.4M21.5 11h-2" />
+  </svg>
+)
+
+/* Документ: лист с загнутым углом — как в меню вложений Telegram. */
+export const IconDocument = (p) => (
+  <svg {...base} {...p}>
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5" />
+  </svg>
+)
+
+/* Опрос: столбики диаграммы с плюсом сверху. */
+export const IconPoll = (p) => (
+  <svg {...base} {...p}>
+    <path d="M4 20V13M9 20V8M14 20V11M19 20V15" />
+    <path d="M3.5 4.5h4M5.5 2.5v4" />
+  </svg>
+)
+
+/* Статья: текст в рамке, как на иконке меню. */
+export const IconArticle = (p) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M7 8h6M7 12h10M7 16h8" />
+  </svg>
+)

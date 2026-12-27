@@ -111,6 +111,16 @@ async function login(phone, profile) {
   ok('номер нормализован к +7', fresh.user?.phone_raw === '+' + newPhone.replace(/\D/g, ''), fresh.user?.phone_raw);
   ok('username приведён к нижнему регистру', fresh.user?.username === 'up' + handle.toLowerCase(), fresh.user?.username);
 
+  // Иностранные номера: регистрация по коду страны не РФ.
+  const foreign = await login('+4915123456789', { name: 'Foreign User', username: 'fx' + handle.toLowerCase() });
+  ok('иностран: аккаунт создан по номеру +49', !!foreign.token && !!foreign.user?.id);
+  ok('иностран: номер сохранён как введён', foreign.user?.phone_raw === '+4915123456789', foreign.user?.phone_raw);
+  const foreign2 = await login('+447400123456', { name: 'UK User', username: 'uk' + handle.toLowerCase() });
+  ok('иностран: короткий номер +44 принят', !!foreign2.token);
+  // Слишком короткий номер без кода страны отклоняется.
+  const tooShort = await req('/api/auth/send-code', { method: 'POST', body: JSON.stringify({ phone: '12345' }) });
+  ok('иностран: короткий номер отклонён', tooShort.status >= 400, tooShort.status);
+
   const alice = fresh.token;
   const aliceId = fresh.user.id;
 
@@ -364,9 +374,42 @@ async function login(phone, profile) {
 
   const offlineCall = await req('/api/users', {}, u1.token).then((r) => r.body.find((u) => u.id === 'u5'));
   ok('u5 сейчас офлайн', offlineCall.online === false);
+  const u5off = await login('+79995678901');
   a.ws.send(JSON.stringify({ type: 'call', action: 'offer', call_id: 'c-offline', to: 'u5', video: false }));
-  const unreachable = await findEvent(a.events, 'call', (e) => e.action === 'unreachable' && e.call_id === 'c-offline');
-  ok('звонок офлайн-пользователю -> unreachable', !!unreachable);
+  const unreachable = await findEvent(a.events, 'call', (e) => e.action === 'missed' && e.call_id === 'c-offline');
+  ok('звонок офлайн-пользователю -> missed', !!unreachable);
+
+  // Пропущенный звонок не теряется: его видно в API и он приходит при подключении.
+  const missedList = await req('/api/missed-calls', {}, u5off.token);
+  ok('propusch: список пропущенных отдаётся', missedList.status === 200 && Array.isArray(missedList.body.missed));
+  const mine = missedList.body.missed.find((c) => c.from_id === 'u1');
+  ok('propusch: звонок u1 записан у u5', !!mine);
+  ok('propusch: запись непрочитана', mine && mine.read === false);
+  ok('propusch: имя звонящего подставлено', !!(mine && mine.name));
+
+  // При подключении u5 получает unsent-звонки сразу.
+  const u5missedSock = await openSocket(u5off.token);
+  const push = await findEvent(u5missedSock.events, 'missed_calls');
+  ok('propusch: пропущенные приходят при подключении', !!push);
+  ok('propusch: в пуше есть звонок от u1', !!(push && push.missed.some((c) => c.from_id === 'u1')));
+  u5missedSock.ws.close();
+  await wait(400);
+
+  const marked = await req(`/api/missed-calls/${mine.id}/read`, { method: 'POST', body: '{}' }, u5off.token);
+  ok('propusch: отметить прочитанным', marked.status === 200 && marked.body.ok === true);
+  const afterRead = await req('/api/missed-calls', {}, u5off.token);
+  const readItem = afterRead.body.missed.find((c) => c.id === mine.id);
+  ok('propusch: статус прочитано сохранён', readItem && readItem.read === true);
+
+  // Повторный звонок тому же офлайн-пользователю в пределах 30 с схлопывается.
+  a.ws.send(JSON.stringify({ type: 'call', action: 'offer', call_id: 'c-offline-2', to: 'u5', video: true }));
+  await wait(300);
+  const dupList = await req('/api/missed-calls', {}, u5off.token);
+  const dupCount = dupList.body.missed.filter((c) => c.from_id === 'u1').length;
+  ok('propusch: дубль звонка схлопнут', dupCount === 1);
+
+  const readAll = await req('/api/missed-calls/read-all', { method: 'POST', body: '{}' }, u5off.token);
+  ok('propusch: отметить все прочитанными', readAll.status === 200 && readAll.body.ok === true);
 
   // 20. Оффлайн после disconnect
   const u5sock = await openSocket((await login('+79995678901')).token);
@@ -426,6 +469,74 @@ async function login(phone, profile) {
   ok('повторная публикация админа прошла', pub2.status === 200);
   const chanMsgEv = await findEvent(cu6.events, 'message', (e) => e.message?.chat_key === chanKey, 3000);
   ok('новости канала приходят по ws подписчику', !!chanMsgEv);
+
+  // ---------- Реакции на фото и видео в канале ----------
+  const chanPhoto = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: chanKey, kind: 'photo', media: { url: '/uploads/x/p.jpg', name: 'p.jpg', mime: 'image/jpeg', size: 4096 } }) }, u1.token);
+  ok('фото в канале опубликовано', chanPhoto.status === 200 && chanPhoto.body.kind === 'photo', JSON.stringify(chanPhoto.body?.error || ''));
+  ok('у свежего сообщения реакции пустые', Array.isArray(chanPhoto.body.reactions) && chanPhoto.body.reactions.length === 0);
+
+  const react1 = await req(`/api/messages/${chanPhoto.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: '🔥' }) }, u1.token);
+  ok('реакция на фото поставлена', react1.status === 200 && react1.body.reactions.some((r) => r.emoji === '🔥' && r.count === 1 && r.mine === true), JSON.stringify(react1.body?.error || ''));
+
+  const react2 = await req(`/api/messages/${chanPhoto.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: '🔥' }) }, u6.token);
+  ok('вторая реакция увеличивает счётчик', react2.status === 200 && react2.body.reactions.find((r) => r.emoji === '🔥')?.count === 2);
+
+  const reactWs = await findEvent(cu6.events, 'reaction', (e) => e.message_id === chanPhoto.body.id, 3000);
+  ok('реакция приходит по ws', !!reactWs);
+
+  const unreact = await req(`/api/messages/${chanPhoto.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: '🔥' }) }, u1.token);
+  ok('повторный клик снимает реакцию', unreact.status === 200 && unreact.body.reactions.find((r) => r.emoji === '🔥')?.count === 1);
+
+  const badEmoji = await req(`/api/messages/${chanPhoto.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: '💩' }) }, u1.token);
+  ok('недопустимая реакция отклонена', badEmoji.status === 400);
+
+  const reactText = await req(`/api/messages/${pub.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: '👍' }) }, u1.token);
+  ok('реакция на текст отклонена', reactText.status === 400);
+
+  const dmPhoto = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: 'p:u1,u2', kind: 'photo', media: { url: '/uploads/x/p.jpg', name: 'p.jpg', mime: 'image/jpeg', size: 4096 } }) }, u1.token);
+  const reactDm = await req(`/api/messages/${dmPhoto.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: 'p:u1,u2', emoji: '👍' }) }, u1.token);
+  ok('реакции в личке отклонены', reactDm.status === 400);
+
+  // ---------- Опрос ----------
+  const pollMsg = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: chanKey, kind: 'poll', poll: { question: 'Куда идём?', options: ['В кино', 'Домой'] } }) }, u1.token);
+  ok('опрос опубликован в канале', pollMsg.status === 200 && pollMsg.body.poll?.question === 'Куда идём?', JSON.stringify(pollMsg.body?.error || ''));
+  ok('в опросе два варианта', pollMsg.body.poll?.options?.length === 2);
+  ok('опрос по умолчанию анонимный', pollMsg.body.poll?.anonymous === true);
+
+  const optA = pollMsg.body.poll.options[0].id;
+  const optB = pollMsg.body.poll.options[1].id;
+
+  const vote1 = await req(`/api/messages/${pollMsg.body.id}/vote`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, option_id: optA }) }, u1.token);
+  ok('голос засчитан', vote1.status === 200 && vote1.body.poll.options[0].count === 1 && vote1.body.poll.options[0].mine === true, JSON.stringify(vote1.body?.error || ''));
+
+  const unvote = await req(`/api/messages/${pollMsg.body.id}/vote`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, option_id: optA }) }, u1.token);
+  ok('повторный клик снимает голос', unvote.status === 200 && unvote.body.poll.options[0].count === 0);
+
+  const vote2 = await req(`/api/messages/${pollMsg.body.id}/vote`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, option_id: optB }) }, u6.token);
+  ok('голос подписчика засчитан', vote2.status === 200 && vote2.body.poll.options[1].count === 1 && vote2.body.poll.total === 1);
+
+  const pollWs = await findEvent(cu6.events, 'poll', (e) => e.message_id === pollMsg.body.id, 3000);
+  ok('обновление опроса приходит по ws', !!pollWs);
+
+  const badVote = await req(`/api/messages/${pollMsg.body.id}/vote`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, option_id: 'nope' }) }, u1.token);
+  ok('неизвестный вариант отклонён', badVote.status === 400);
+
+  const dmPoll = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: 'p:u1,u2', kind: 'poll', poll: { question: 'Q', options: ['a', 'b'] } }) }, u1.token);
+  ok('опрос в личке отклонён', dmPoll.status === 400);
+
+  const badPoll = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: chanKey, kind: 'poll', poll: { question: 'Q', options: ['один'] } }) }, u1.token);
+  ok('опрос с одним вариантом отклонён', badPoll.status === 400);
+
+  // ---------- Статья ----------
+  const art = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: chanKey, kind: 'article', article: { title: 'Заголовок', content: 'Текст статьи' } }) }, u1.token);
+  ok('статья опубликована', art.status === 200 && art.body.article?.title === 'Заголовок', JSON.stringify(art.body?.error || ''));
+  ok('текст статьи сохранён', art.body.article?.content === 'Текст статьи');
+
+  const artBad = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: chanKey, kind: 'article', article: { title: 'Без текста' } }) }, u1.token);
+  ok('статья без текста отклонена', artBad.status === 400);
+
+  const artDm = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: 'p:u1,u2', kind: 'article', article: { title: 'Т', content: 'Текст' } }) }, u1.token);
+  ok('статья в личке отклонена', artDm.status === 400);
   const beforeRead = await req('/api/users/u6/chats', {}, u6.token);
   ok('в канале есть непрочитанные публикации', (beforeRead.body.find((c) => c.key === chanKey)?.unread || 0) >= 1, beforeRead.body.find((c) => c.key === chanKey)?.unread);
   const chanHist = await req('/api/chats/' + encodeURIComponent(chanKey) + '/messages', {}, u6.token);

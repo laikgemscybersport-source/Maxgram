@@ -11,8 +11,22 @@ import {
   IconSwitchCamera,
   IconHeadphones,
   IconScreenShare,
+  IconEffects,
+  IconLight,
 } from './Icons.jsx'
 import { DevicePicker, useDeviceList, micId, speakerId, camId, setMicId, setSpeakerId, setCamId, applySink } from './DeviceSelector.jsx'
+
+/* Эффекты камеры. Делаем их CSS-фильтром, а не обработкой кадров: фильтр
+  применяется на GPU, не грузит CPU и не влияет на то, что уходит в эфир —
+  собеседник видит исходную картинку. Это честнее, чем «красивое» локальное
+  превью, которое расходится с реальным потоком. */
+const EFFECTS = [
+  { id: 'off', label: 'Выкл', filter: 'none' },
+  { id: 'soft', label: 'Мягкий', filter: 'saturate(1.05) contrast(0.95) brightness(1.05)' },
+  { id: 'bright', label: 'Светлее', filter: 'brightness(1.25) contrast(0.98) saturate(1.05)' },
+  { id: 'vivid', label: 'Насыщенный', filter: 'saturate(1.5) contrast(1.1)' },
+  { id: 'warm', label: 'Тёплый', filter: 'sepia(0.18) saturate(1.2) brightness(1.05)' },
+]
 
 // Полноэкранное окно звонка.
 export default function CallOverlay({ call, video, state, peer, micOn, camOn, onAccept, onReject, onHangup, onToggleMic, onToggleCam, onSwitchCamera, onToggleScreen, screenOn, note }) {
@@ -20,7 +34,9 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
   const localRef = useRef(null)
   const screenRef = useRef(null)
   const [secs, setSecs] = useState(0)
-  const [picker, setPicker] = useState(null) // 'mic' | 'spk' | 'cam'
+  const [picker, setPicker] = useState(null) // 'mic' | 'spk' | 'cam' | 'fx' | 'light'
+  const [effect, setEffect] = useState('off')
+  const [light, setLight] = useState(false)
 
   const { mics, speakers, cameras } = useDeviceList()
 
@@ -88,6 +104,12 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
   const close = () => setPicker(null)
   const nameOf = (list, id, fb) => list.find((d) => d.deviceId === id)?.label || fb
 
+  // Итоговый фильтр: эффект + подсветка, если включена.
+  const fx = EFFECTS.find((e) => e.id === effect)
+  const videoFilter = [fx && fx.filter !== 'none' ? fx.filter : '', light ? 'brightness(1.18) contrast(1.02)' : '']
+    .filter(Boolean)
+    .join(' ') || 'none'
+
   return (
     <div className="call-overlay">
       {/* Пока идёт демонстрация, главное окно занимает экран, а не камера. */}
@@ -96,9 +118,16 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
       {!video && !screenStream && <div className="call-poster"><Avatar user={avatarUser} size="xl" ring={false} /></div>}
 
       {/* Пип: своё окно при демонстрации или своё лицо. */}
-      {(call.localScreen || (video && call.local)) && (
-        <video ref={localRef} autoPlay playsInline muted className="call-pip" />
-      )}
+      {call.localScreen || (video && call.local) ? (
+        <video
+          ref={localRef}
+          autoPlay
+          playsInline
+          muted
+          className="call-pip"
+          style={{ filter: videoFilter }}
+        />
+      ) : null}
 
       <div className="call-top">
         <div className="call-name">{peer?.name || 'Неизвестный'}</div>
@@ -182,6 +211,39 @@ export default function CallOverlay({ call, video, state, peer, micOn, camOn, on
                 <button className="call-btn" onClick={onSwitchCamera} title="Сменить камеру">
                   <IconSwitchCamera width={24} height={24} />
                 </button>
+
+                {/* Эффекты и подсветка: работают на моём превью, в эфир не уходят. */}
+                <button
+                  className={`call-btn ${effect !== 'off' ? 'on' : ''}`}
+                  onClick={() => setPicker(picker === 'fx' ? null : 'fx')}
+                  title="Эффекты камеры"
+                >
+                  <IconEffects width={24} height={24} />
+                </button>
+                <div className="call-device">
+                  <button
+                    className={`call-btn ${light ? 'on' : ''}`}
+                    onClick={() => setLight((v) => !v)}
+                    title={light ? 'Выключить подсветку' : 'Подсветить лицо'}
+                  >
+                    <IconLight width={24} height={24} />
+                  </button>
+                  {picker === 'fx' && (
+                    <div className="fx-menu">
+                      <div className="fx-title">Эффекты</div>
+                      {EFFECTS.map((e) => (
+                        <button
+                          key={e.id}
+                          className={`fx-item ${effect === e.id ? 'active' : ''}`}
+                          onClick={() => { setEffect(e.id); close() }}
+                        >
+                          <span className="fx-swatch" style={{ filter: e.filter }} />
+                          {e.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
