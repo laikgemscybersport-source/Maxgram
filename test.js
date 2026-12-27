@@ -490,6 +490,12 @@ async function login(phone, profile) {
   const badEmoji = await req(`/api/messages/${chanPhoto.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: '💩' }) }, u1.token);
   ok('недопустимая реакция отклонена', badEmoji.status === 400);
 
+  const newEmoji = ['🤔', '💯', '🥳'];
+  for (const em of newEmoji) {
+    const rr = await req(`/api/messages/${chanPhoto.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: em }) }, u1.token);
+    ok('реакция ' + em + ' принята', rr.status === 200 && rr.body.reactions.some((r) => r.emoji === em && r.mine === true));
+  }
+
   const reactText = await req(`/api/messages/${pub.body.id}/reactions`, { method: 'POST', body: JSON.stringify({ chat_key: chanKey, emoji: '👍' }) }, u1.token);
   ok('реакция на текст отклонена', reactText.status === 400);
 

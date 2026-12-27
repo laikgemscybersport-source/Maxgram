@@ -335,7 +335,11 @@ export function MessageMenu({ menu, onClose, onAction, noCopy }) {
 
 // Набор эмодзи совпадает с серверным REACTION_EMOJI: иначе клиент предложит
 // то, что сервер отклонит.
-const REACTIONS = ['👍', '❤️', '🔥', '😂', '😮', '😢', '🙏', '👏']
+const REACTIONS = [
+  '👍', '❤️', '🔥', '😂', '😮', '😢', '🙏', '👏',
+  '🤔', '🤯', '😍', '😎', '🥰', '😭', '😡', '🥳',
+  '🤝', '👀', '💯', '🎉', '👎', '😱', '🥺', '🤡',
+]
 
 function ReactionBar({ msg, onReaction }) {
   const [open, setOpen] = useState(false)
