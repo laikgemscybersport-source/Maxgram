@@ -9,7 +9,8 @@ import {
   IconExport, IconBroom, IconPlus, IconLock, IconGlobe, IconStory, IconCheckCircle,
   IconPencil2, IconDownload, IconPlay, IconPause, IconPhoto,
   IconHistory, IconPhoneGroup, IconSettings, IconBlock,
-  IconCompass, IconServer,
+  IconCompass, IconServer, IconVoiceChannel, IconForum, IconMediaChannel,
+  IconAnnounce, IconProject,
 } from './Icons.jsx'
 import { AudioBubble, MediaBubble, FileBubble, LocationBubble, ContactBubble, EventBubble, CallBubble } from './MediaMessage.jsx'
 
@@ -1935,11 +1936,46 @@ export function CommunityModal({ chat, users, meId, onClose, onSave, onAvatar })
 
 /* ==================== СЕРВЕРЫ ==================== */
 
-/* Создание сервера: название, описание, публичность. Канал «Общий»
-   сервер создаёт сам — иначе новый сервер был бы пустым. */
+/* Типы каналов сервера — по образцу Discord: при создании сервера и канала
+   выбирается тип, в списке каналов показывается его иконка. */
+export const CHANNEL_TYPES = [
+  { k: 'text', label: 'Текст', hint: 'Отправляйте сообщения, изображения, GIF, эмодзи, мнения и приколы', icon: '#' },
+  { k: 'voice', label: 'Голос', hint: 'Общайтесь голосом или в видеочате и пользуйтесь функцией показа экрана', icon: <IconVoiceChannel width={17} height={17} /> },
+  { k: 'forum', label: 'Форум', hint: 'Создайте площадку для обсуждений', icon: <IconForum width={17} height={17} /> },
+  { k: 'media', label: 'Медиаконтент', hint: 'Делитесь с участниками вашего сервера видео, фотографиями и файлами', icon: <IconMediaChannel width={17} height={17} /> },
+  { k: 'announcement', label: 'Объявление', hint: 'Важные сообщения для обитателей сервера и всех остальных', icon: <IconAnnounce width={17} height={17} /> },
+  { k: 'project', label: 'Проект', hint: 'Проводите события, круглые столы и конференции', icon: <IconProject width={17} height={17} /> },
+]
+
+/* Радио-список типов каналов: как на скриншоте «Тип канала». */
+function ChannelTypePicker({ value, onChange }) {
+  return (
+    <div className="ctype-list">
+      {CHANNEL_TYPES.map((t) => (
+        <button
+          key={t.k}
+          type="button"
+          className={`ctype-item ${value === t.k ? 'on' : ''}`}
+          onClick={() => onChange(t.k)}
+        >
+          <span className="ctype-radio">{value === t.k && <span className="ctype-dot" />}</span>
+          <span className="ctype-body">
+            <span className="ctype-title">
+              <span className="ctype-ico">{t.icon}</span> {t.label}
+            </span>
+            <span className="ctype-hint">{t.hint}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/* Создание сервера: название, описание, тип первого канала, публичность. */
 export function ServerModal({ onClose, onCreate }) {
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
+  const [ctype, setCtype] = useState('text')
   const [pub, setPub] = useState(false)
   const [handle, setHandle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1949,7 +1985,7 @@ export function ServerModal({ onClose, onCreate }) {
     if (!valid || busy) return
     setBusy(true)
     try {
-      await onCreate({ name: name.trim(), description: desc.trim(), is_public: pub, handle: pub ? handle : null })
+      await onCreate({ name: name.trim(), description: desc.trim(), is_public: pub, handle: pub ? handle : null, channel_type: ctype })
     } finally {
       setBusy(false)
     }
@@ -1973,6 +2009,10 @@ export function ServerModal({ onClose, onCreate }) {
             <label>Описание</label>
             <textarea className="search-input" style={{ paddingLeft: 14, resize: 'vertical' }} rows={2} maxLength={200}
               value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="О чём этот сервер" />
+          </div>
+          <div className="field">
+            <label>Тип первого канала</label>
+            <ChannelTypePicker value={ctype} onChange={setCtype} />
           </div>
           <button className="switch-row" onClick={() => setPub((v) => !v)}>
             {pub ? <IconGlobe width={20} height={20} /> : <IconLock width={20} height={20} />}
@@ -1998,7 +2038,7 @@ export function ServerModal({ onClose, onCreate }) {
             </div>
           )}
           <div className="hint" style={{ marginBottom: 10 }}>
-            Внутри сервера сразу появится канал «Общий», остальные каналы можно добавить потом.
+            Внутри сервера сразу появится канал «Общий» с выбранным типом, остальные каналы можно добавить потом.
           </div>
           <button className="auth-primary" disabled={!valid || busy} onClick={submit}>
             <IconServer width={18} height={18} /> {busy ? 'Создаём…' : 'Создать сервер'}
@@ -2013,18 +2053,25 @@ export function ServerModal({ onClose, onCreate }) {
 export function ServerView({ server, onBack, onOpenChannel, onCreateChannel, onLeave, onDelete }) {
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
+  const [ctype, setCtype] = useState('text')
   const [busy, setBusy] = useState(false)
 
   const create = async () => {
     if (!name.trim() || busy) return
     setBusy(true)
     try {
-      await onCreateChannel({ name: name.trim(), description: desc.trim() })
+      await onCreateChannel({ name: name.trim(), description: desc.trim(), type: ctype })
       setName('')
       setDesc('')
     } finally {
       setBusy(false)
     }
+  }
+
+  // Иконка типа канала: у текста — «#», у остальных — svg.
+  const typeIco = (t) => {
+    const found = CHANNEL_TYPES.find((x) => x.k === (t || 'text'))
+    return found ? found.icon : '#'
   }
 
   return (
@@ -2046,7 +2093,7 @@ export function ServerView({ server, onBack, onOpenChannel, onCreateChannel, onL
       <div className="server-channels">
         {server.channels.map((c) => (
           <button key={c.id} className="server-channel" onClick={() => onOpenChannel(c.key)}>
-            <span className="server-channel-ico">#</span>
+            <span className="server-channel-ico">{typeIco(c.type)}</span>
             <span className="server-channel-info">
               <span className="server-channel-name">{c.name}</span>
               {c.description && <span className="server-channel-desc">{c.description}</span>}
@@ -2064,6 +2111,10 @@ export function ServerView({ server, onBack, onOpenChannel, onCreateChannel, onL
             placeholder="Название канала" onChange={(e) => setName(e.target.value)} />
           <input className="search-input" style={{ paddingLeft: 14, marginTop: 8 }} value={desc} maxLength={200}
             placeholder="Описание (необязательно)" onChange={(e) => setDesc(e.target.value)} />
+          <div className="field" style={{ marginTop: 10 }}>
+            <label>Тип канала</label>
+            <ChannelTypePicker value={ctype} onChange={setCtype} />
+          </div>
           <button className="auth-primary" style={{ marginTop: 10, marginBottom: 0 }} disabled={!name.trim() || busy} onClick={create}>
             <IconPlus width={18} height={18} /> {busy ? 'Создаём…' : 'Создать канал'}
           </button>

@@ -563,3 +563,49 @@ export const IconServer = (p) => (
     <path d="M7 7.5h.01M7 16.5h.01" />
   </svg>
 )
+
+/* Типы каналов сервера — по образцу Discord. */
+
+/* Голосовой канал: динамик с волнами. */
+export const IconVoiceChannel = (p) => (
+  <svg {...base} {...p}>
+    <path d="M11 5L6 9H3v6h3l5 4z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+    <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+  </svg>
+)
+
+/* Форум: два речевых пузыря. */
+export const IconForum = (p) => (
+  <svg {...base} {...p}>
+    <path d="M14 9a6 6 0 0 0-12 0v4a2 2 0 0 0 2 2h1v3l3-3h2" />
+    <path d="M9 9a5 5 0 0 1 10 0v3a2 2 0 0 1-2 2h-1v3l-3-3" transform="translate(2,2) scale(.9)" />
+  </svg>
+)
+
+/* Медиаконтент: гора и солнце в рамке. */
+export const IconMediaChannel = (p) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="M4 18l5-5 3 3 4-4 4 4" />
+  </svg>
+)
+
+/* Объявление: рупор. */
+export const IconAnnounce = (p) => (
+  <svg {...base} {...p}>
+    <path d="M3 10v4a1 1 0 0 0 1 1h2l4 4V5L6 9H4a1 1 0 0 0-1 1z" />
+    <path d="M14 8.5a4 4 0 0 1 0 7" />
+    <path d="M17 6a8 8 0 0 1 0 12" />
+  </svg>
+)
+
+/* Проект: календарь с галочкой. */
+export const IconProject = (p) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="5" width="18" height="16" rx="2" />
+    <path d="M8 3v4M16 3v4M3 9h18" />
+    <path d="M9.5 15l2 2 3.5-3.5" />
+  </svg>
+)

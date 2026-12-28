@@ -5301,3 +5301,78 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ==================== ТИПЫ КАНАЛОВ СЕРВЕРА ==================== */
+
+/* Радио-список «Тип канала» как на скриншоте Discord: круглый радиомаркер,
+   иконка, название и подсказка под ним. */
+.ctype-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ctype-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: var(--text);
+  text-align: left;
+}
+
+.ctype-item:hover { background: var(--bg-hover); }
+
+.ctype-radio {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--text-secondary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.ctype-item.on .ctype-radio { border-color: var(--accent); }
+
+.ctype-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ctype-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ctype-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.ctype-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.ctype-hint {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+  margin-top: 2px;
+}

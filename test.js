@@ -545,16 +545,22 @@ async function login(phone, profile) {
   ok('статья в личке отклонена', artDm.status === 400);
 
   // ---------- Серверы ----------
-  const srv = await req('/api/servers', { method: 'POST', body: JSON.stringify({ name: 'Тест-сервер', description: 'Проверка серверов' }) }, u1.token);
+  const srv = await req('/api/servers', { method: 'POST', body: JSON.stringify({ name: 'Тест-сервер', description: 'Проверка серверов', channel_type: 'announcement' }) }, u1.token);
   ok('сервер создан', srv.status === 200 && srv.body.name === 'Тест-сервер', JSON.stringify(srv.body?.error || ''));
   ok('у сервера есть общий канал', srv.body.channels?.length === 1 && srv.body.channels[0].name === 'Общий');
+  ok('тип первого канала сохранён', srv.body.channels[0].type === 'announcement', srv.body.channels[0].type);
   const srvKey = srv.body.channels[0].key;
 
   const srvList = await req('/api/servers', {}, u1.token);
   ok('сервер виден в списке', srvList.status === 200 && srvList.body.some((s) => s.id === srv.body.id));
 
-  const srvChan = await req(`/api/servers/${srv.body.id}/channels`, { method: 'POST', body: JSON.stringify({ name: 'Второй канал' }) }, u1.token);
+  const srvChan = await req(`/api/servers/${srv.body.id}/channels`, { method: 'POST', body: JSON.stringify({ name: 'Второй канал', type: 'voice' }) }, u1.token);
   ok('канал сервера создан', srvChan.status === 200 && srvChan.body.channels.length === 2);
+  ok('тип канала «голос» сохранён', srvChan.body.channels.find((c) => c.name === 'Второй канал')?.type === 'voice');
+
+  // Неизвестный тип не принимается: канал становится текстовым.
+  const srvChanBad = await req(`/api/servers/${srv.body.id}/channels`, { method: 'POST', body: JSON.stringify({ name: 'Чудной канал', type: 'hack' }) }, u1.token);
+  ok('неизвестный тип сводится к «текст»', srvChanBad.body.channels.find((c) => c.name === 'Чудной канал')?.type === 'text');
 
   const srvJoin = await req(`/api/servers/${srv.body.id}/join`, { method: 'POST', body: '{}' }, u6.token);
   ok('частный сервер: чужой не вступает', srvJoin.status === 403);

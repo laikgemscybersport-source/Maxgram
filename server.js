@@ -2603,6 +2603,12 @@ function serverChannels(serverId) {
   return Object.values(channels).filter((c) => c.server_id === serverId);
 }
 
+/* Типы каналов сервера (как в Discord): текст, голос, форум, медиаконтент,
+   объявление, проект. Валидируем список на сервере, чтобы клиент не мог
+   записать произвольное значение. */
+const SERVER_CHANNEL_TYPES = ['text', 'voice', 'forum', 'media', 'announcement', 'project'];
+const normalizeChannelType = (t) => (SERVER_CHANNEL_TYPES.includes(t) ? t : 'text');
+
 function serverView(s, meId) {
   return {
     id: s.id,
@@ -2621,6 +2627,7 @@ function serverView(s, meId) {
       key: channelKey(c.id),
       name: c.name,
       description: c.description || '',
+      type: normalizeChannelType(c.type),
       members: c.members.length,
     })),
   };
@@ -2648,6 +2655,7 @@ app.post('/api/servers', auth, (req, res) => {
     created_at: new Date().toISOString(),
   };
   // Общий канал создаётся сразу — иначе новый сервер был бы пустым.
+  // Тип (текст/голос/…) выбирается при создании сервера.
   const cid = 'ch' + crypto.randomBytes(4).toString('hex');
   channels[cid] = {
     id: cid,
@@ -2660,6 +2668,7 @@ app.post('/api/servers', auth, (req, res) => {
     members: [req.userId],
     is_public: false,
     server_id: id,
+    type: normalizeChannelType(req.body.channel_type),
     created_at: new Date().toISOString(),
   };
   chats[channelKey(cid)] = [];
@@ -2713,6 +2722,7 @@ app.post('/api/servers/:id/channels', auth, (req, res) => {
     members: [...s.members],
     is_public: false,
     server_id: s.id,
+    type: normalizeChannelType(req.body.type),
     created_at: new Date().toISOString(),
   };
   chats[channelKey(cid)] = [];
