@@ -32,6 +32,7 @@ import {
   ServerModal,
   ServerView,
   TravelModal,
+  ImportModal,
   CommunityModal,
   ConfirmModal,
   MessageMenu,
@@ -171,6 +172,10 @@ export default function App() {
   const [serverOpen, setServerOpen] = useState(null)
   const [serverModal, setServerModal] = useState(false)
   const [travelOpen, setTravelOpen] = useState(false)
+  // Перенос канала/группы из другого мессенджера: результат показываем
+  // вместе со ссылкой-приглашением для старых участников.
+  const [importOpen, setImportOpen] = useState(false)
+  const [importResult, setImportResult] = useState(null)
   const [attachOpen, setAttachOpen] = useState(false)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [circleOpen, setCircleOpen] = useState(false)
@@ -1424,6 +1429,18 @@ export default function App() {
     }
   }
 
+  /* ==================== ПЕРЕНОС ИЗ ДРУГИХ МЕССЕНДЖЕРОВ ==================== */
+
+  const importChat = async (payload) => {
+    // Ошибку пробрасываем наверх: ImportModal показывает её под формой.
+    const res = await api.importChat(payload)
+    setImportOpen(false)
+    await loadChats(userRef.current.id)
+    selectChat(res.chat.key)
+    setImportResult({ title: res.chat?.user?.name || payload.name, imported: res.imported, skipped: res.skipped, invite: res.invite })
+    return res
+  }
+
   /* ==================== СЕРВЕРЫ ==================== */
 
   const openServer = async (id) => {
@@ -1988,6 +2005,7 @@ export default function App() {
           onNewGroup={() => { setNewChatOpen(false); setGroupOpen('group') }}
           onNewChannel={() => { setNewChatOpen(false); setGroupOpen('channel') }}
           onNewServer={() => { setNewChatOpen(false); setServerModal(true) }}
+          onImport={() => { setNewChatOpen(false); setImportOpen(true) }}
           onPhoneSearch={() => setPhoneSearchOpen(true)}
           onUsernameSearch={() => setUsernameSearchOpen(true)}
           onClose={() => setNewChatOpen(false)}
@@ -1998,6 +2016,25 @@ export default function App() {
         <ServerModal
           onClose={() => setServerModal(false)}
           onCreate={createServer}
+        />
+      )}
+
+      {importOpen && (
+        <ImportModal
+          onClose={() => setImportOpen(false)}
+          onImport={importChat}
+        />
+      )}
+
+      {/* После переноса показываем ссылку-приглашение: её и рассылают в
+          старом чате, чтобы участники перешли и писали уже здесь. */}
+      {importResult && (
+        <ConfirmModal
+          title="Перенос готов"
+          text={`«${importResult.title}»: перенесено сообщений — ${importResult.imported}${importResult.skipped ? `, пропущено — ${importResult.skipped}` : ''}. Ссылка-приглашение: ${window.location.origin}/#/join/${importResult.invite?.code || ''} — отправьте её участникам старого чата.`}
+          confirmLabel="Открыть"
+          onConfirm={() => setImportResult(null)}
+          onClose={() => setImportResult(null)}
         />
       )}
 

@@ -5376,3 +5376,44 @@ textarea {
   line-height: 1.35;
   margin-top: 2px;
 }
+
+/* ==================== ПЕРЕНОС ИЗ ДРУГИХ МЕССЕНДЖЕРОВ ==================== */
+
+/* Выбор источника: карточки с названием и подсказкой, как у типов каналов. */
+.import-srcs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.import-src {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: none;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: var(--text);
+  text-align: left;
+}
+
+.import-src:hover { border-color: var(--accent); }
+.import-src.on { border-color: var(--accent); background: rgba(51, 144, 236, 0.1); }
+
+.import-src-name { font-size: 14px; font-weight: 600; }
+
+.import-src-hint {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+/* Активный переключатель «Канал / Группа». */
+.new-group-btn.on {
+  border-color: var(--accent);
+  background: rgba(51, 144, 236, 0.12);
+  color: var(--accent);
+}

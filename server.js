@@ -2775,6 +2775,204 @@ app.delete('/api/servers/:id', auth, (req, res) => {
   res.json({ ok: true });
 });
 
+/* ==================== ПЕРЕНОС ИЗ ДРУГИХ МЕССЕНДЖЕРОВ ====================
+   Чужие каналы и группы (Telegram, WhatsApp, VK, OK, MAX) нельзя прочитать
+   извне: у них закрытые API. Поэтому перенос делается двумя шагами:
+   1) импорт истории из официального экспорта (Telegram Desktop отдаёт JSON,
+      WhatsApp — текстовый чат) — канал или группа создаётся у нас вместе
+      с перепиской;
+   2) ссылка-приглашение (см. /api/invites), которую раскидывают в старых
+      чатах, чтобы участники перешли и писали уже здесь.
+
+   Сообщения импорта приходят от имени того, кто импортирует: автор исходного
+   чата хранится в import_author и подставляется в текст, иначе история
+   выглядела бы как монолог одного человека. */
+
+const IMPORT_FORMATS = ['telegram', 'whatsapp', 'text'];
+const IMPORT_MAX_MESSAGES = 5000;
+const IMPORT_MAX_BYTES = 3 * 1024 * 1024;
+
+/* Дата в экспорте приходит по-разному: ISO-строка, unix-время или
+   «12.05.2024, 14:30:05». Приводим всё к ISO. */
+function importDate(v) {
+  if (v == null) return new Date().toISOString();
+  if (typeof v === 'number') return new Date(v * (v > 1e11 ? 1 : 1000)).toISOString();
+  const s = String(v).trim();
+  if (!s) return new Date().toISOString();
+  const dm = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
+  if (dm) {
+    const year = dm[3].length === 2 ? '20' + dm[3] : dm[3];
+    const d = new Date(+year, +dm[2] - 1, +dm[1], +(dm[4] || 0), +(dm[5] || 0), +(dm[6] || 0));
+    if (!isNaN(d)) return d.toISOString();
+  }
+  const parsed = Date.parse(s);
+  return isNaN(parsed) ? new Date().toISOString() : new Date(parsed).toISOString();
+}
+
+/* Текст в экспорте Telegram может быть строкой или массивом частей
+   (строки, bot-команды, ссылки) — собираем в одну строку. */
+function importText(v) {
+  if (v == null) return '';
+  if (typeof v === 'string') return v.trim();
+  if (Array.isArray(v)) return v.map((p) => (typeof p === 'string' ? p : (p?.text || ''))).join('').trim();
+  return String(v).trim();
+}
+
+/* Разбор экспорта Telegram Desktop: объект с messages[], массив сообщений
+   или «result» из Bot API. */
+function parseTelegramImport(raw) {
+  let data = raw;
+  if (typeof data === 'string') data = JSON.parse(data);
+  const list = Array.isArray(data) ? data : (data.messages || data.result || []);
+  if (!Array.isArray(list)) throw new Error('В файле нет списка сообщений');
+  const title = !Array.isArray(data) ? (data.name || data.title || '') : '';
+  return {
+    title: String(title).trim(),
+    messages: list
+      .map((m) => ({ at: importDate(m.date), author: String(m.from || '').trim(), text: importText(m.text) }))
+      .filter((m) => m.text),
+  };
+}
+
+/* Разбор текстового чата WhatsApp: строки вида
+   «[12.05.2024, 14:30:05] Иван: текст» или «12.05.24, 14:30 - Иван: текст». */
+function parseWhatsAppImport(raw) {
+  const lines = String(raw).split(/\r?\n/);
+  const out = [];
+  let title = '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    // Заголовок экспорта: «Символы чата WhatsApp с ...»
+    if (!out.length && !/^\[?\d/.test(trimmed)) { title = trimmed; continue }
+    const m = /^\[?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?:,\s*\d{1,2}:\d{2}(?::\d{2})?)?)\]?\s*[-–]?\s*(?:([^:]{1,60}):\s*)?([\s\S]+)$/.exec(trimmed);
+    if (!m) continue;
+    const text = (m[3] || '').trim();
+    if (!text) continue;
+    out.push({ at: importDate(m[1]), author: (m[2] || '').trim(), text });
+  }
+  return { title, messages: out };
+}
+
+/* Простой список «Имя: текст» — для всего остального (VK, OK, MAX, выгрузка
+   из почтового ящика): дата берётся текущей, порядок сохраняется. */
+function parseTextImport(raw) {
+  return String(raw)
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return null;
+      const m = /^([^:]{1,60}):\s*([\s\S]+)$/.exec(trimmed);
+      if (!m) return { at: new Date().toISOString(), author: '', text: trimmed };
+      return { at: new Date().toISOString(), author: m[1].trim(), text: m[2].trim() };
+    })
+    .filter(Boolean);
+}
+
+function parseImport(format, content) {
+  if (format === 'telegram') return parseTelegramImport(content);
+  if (format === 'whatsapp') return parseWhatsAppImport(content);
+  return { title: '', messages: parseTextImport(content) };
+}
+
+app.post('/api/import', auth, (req, res) => {
+  const format = IMPORT_FORMATS.includes(req.body.format) ? req.body.format : 'text';
+  const content = req.body.content;
+  if (content == null || String(content) === '') return res.status(400).json({ error: 'Нет данных для импорта' });
+  if (Buffer.byteLength(String(content), 'utf8') > IMPORT_MAX_BYTES) {
+    return res.status(400).json({ error: 'Файл слишком большой (до 3 МБ)' });
+  }
+
+  let parsed;
+  try {
+    parsed = parseImport(format, content);
+  } catch (e) {
+    return res.status(400).json({ error: 'Не удалось разобрать файл: ' + (e.message || 'формат не распознан') });
+  }
+  if (!parsed.messages.length) return res.status(400).json({ error: 'В файле не найдено ни одного сообщения' });
+
+  const kind = req.body.kind === 'group' ? 'group' : 'channel';
+  const fallback = parsed.title || (format === 'whatsapp' ? 'Импортированный чат' : 'Импорт');
+  const title = String(req.body.name || '').trim().slice(0, 40) || String(fallback).slice(0, 40);
+  if (!title) return res.status(400).json({ error: 'Нужно название' });
+
+  const isPublic = !!req.body.is_public;
+  const handle = isPublic ? normalizeHandle(req.body.handle) : '';
+  if (isPublic && !handle) return res.status(400).json({ error: 'Публичному сообществу нужен адрес от 4 символов (a-z, 0-9, _)' });
+  if (handle && handleTaken(handle)) return res.status(409).json({ error: 'Такой адрес уже занят' });
+
+  const trimmed = parsed.messages.slice(0, IMPORT_MAX_MESSAGES);
+  let key;
+  if (kind === 'group') {
+    const id = 'g' + crypto.randomBytes(4).toString('hex');
+    groups[id] = {
+      id,
+      name: title,
+      handle: handle || null,
+      description: String(req.body.description || '').slice(0, 200),
+      avatar: null,
+      members: [req.userId],
+      admins: [req.userId],
+      owner: req.userId,
+      is_public: isPublic,
+      imported_from: format,
+      created_at: new Date().toISOString(),
+    };
+    key = groupKey(id);
+  } else {
+    const id = 'ch' + crypto.randomBytes(4).toString('hex');
+    channels[id] = {
+      id,
+      name: title,
+      handle: handle || null,
+      description: String(req.body.description || '').slice(0, 200),
+      avatar: null,
+      owner: req.userId,
+      admins: [req.userId],
+      members: [req.userId],
+      is_public: isPublic,
+      imported_from: format,
+      created_at: new Date().toISOString(),
+    };
+    key = channelKey(id);
+  }
+
+  // Импортируем в хронологическом порядке: в экспорте порядок обычно уже
+  // правильный, но у разных выгрузок он бывает обратным.
+  const sorted = [...trimmed].sort((a, b) => a.at.localeCompare(b.at));
+  const list = [];
+  for (const m of sorted) {
+    // В группе автор исходного чата важен, поэтому ставим его в текст.
+    const text = kind === 'group' && m.author ? `${m.author}: ${m.text}`.slice(0, 4000) : m.text.slice(0, 4000);
+    list.push({
+      id: uuidv4(),
+      chat_key: key,
+      sender_id: req.userId,
+      content: text,
+      kind: 'text',
+      status: 'read',
+      created_at: m.at,
+      import_author: m.author || null,
+      import_format: format,
+    });
+  }
+  chats[key] = list;
+  logEvent(key, 'created', req.userId, `${eventActor(req.userId)} перенёс(ла) ${kind === 'group' ? 'группу' : 'канал'} «${title}» из ${format === 'whatsapp' ? 'WhatsApp' : format === 'telegram' ? 'Telegram' : 'другого чата'}`);
+  broadcastUsers();
+  persist();
+
+  res.json({
+    chat: chatSummary(key, req.userId),
+    imported: list.length,
+    skipped: parsed.messages.length - list.length,
+    invite: inviteCard((() => {
+      const code = makeInviteCode();
+      invites[code] = { code, chat_key: key, creator_id: req.userId, uses: 0, created_at: new Date().toISOString() };
+      return invites[code];
+    })(), req.userId),
+  });
+});
+
 /* ==================== ДРУЗЬЯ ==================== */
 
 // Получить друзей текущего пользователя

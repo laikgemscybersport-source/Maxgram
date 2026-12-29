@@ -544,6 +544,44 @@ async function login(phone, profile) {
   const artDm = await req('/api/messages', { method: 'POST', body: JSON.stringify({ chat_key: 'p:u1,u2', kind: 'article', article: { title: 'Т', content: 'Текст' } }) }, u1.token);
   ok('статья в личке отклонена', artDm.status === 400);
 
+  // ---------- Перенос из других мессенджеров ----------
+  const tgExport = JSON.stringify({
+    name: 'Мой канал из TG',
+    messages: [
+      { from: 'Анна', date: '2026-01-02T10:00:00.000Z', text: ['Первое ', 'сообщение'] },
+      { from: 'Борис', date: '2026-01-02T10:05:00.000Z', text: 'Второе сообщение' },
+      { from: 'Анна', date: '2026-01-02T10:06:00.000Z', text: '' },
+    ],
+  });
+  const imp = await req('/api/import', { method: 'POST', body: JSON.stringify({ format: 'telegram', kind: 'channel', content: tgExport, is_public: true, handle: 'imp' + String(Date.now()).slice(-6) }) }, u1.token);
+  ok('импорт Telegram сработал', imp.status === 200 && imp.body.imported === 2, JSON.stringify(imp.body?.error || imp.status));
+  ok('название взято из файла', imp.body.chat?.user?.name === 'Мой канал из TG');
+  ok('ссылка-приглашение выдана', !!imp.body.invite?.code);
+  const impHist = await req('/api/chats/' + encodeURIComponent(imp.body.chat.key) + '/messages', {}, u1.token);
+  ok('история в хронологическом порядке', impHist.status === 200 && impHist.body.length === 2 && impHist.body[0].content === 'Первое сообщение');
+  ok('автор исходного чата сохранён', impHist.body[0].import_author === 'Анна');
+
+  // Группа: автор подставляется в текст, иначе история выглядит монологом.
+  const waText = [
+    'Символы чата WhatsApp с Иваном',
+    '[05.03.2024, 12:00:00] Иван: привет всем',
+    '[05.03.2024, 12:01:00] Маша: и тебе привет',
+  ].join('\n');
+  const impWa = await req('/api/import', { method: 'POST', body: JSON.stringify({ format: 'whatsapp', kind: 'group', content: waText }) }, u1.token);
+  ok('импорт WhatsApp сработал', impWa.status === 200 && impWa.body.imported === 2, JSON.stringify(impWa.body?.error || impWa.status));
+  const impWaHist = await req('/api/chats/' + encodeURIComponent(impWa.body.chat.key) + '/messages', {}, u1.token);
+  ok('в группе автор стоит в тексте', impWaHist.body[0].content === 'Иван: привет всем', impWaHist.body[0].content);
+
+  const impPlain = await req('/api/import', { method: 'POST', body: JSON.stringify({ format: 'text', kind: 'channel', name: 'Из VK', content: 'Пётр: строка из другого чата' }) }, u1.token);
+  ok('перенос списком «Имя: текст» сработал', impPlain.status === 200 && impPlain.body.imported === 1);
+  ok('название из поля, а не из файла', impPlain.body.chat?.user?.name === 'Из VK');
+
+  const impEmpty = await req('/api/import', { method: 'POST', body: JSON.stringify({ format: 'telegram', content: '   ' }) }, u1.token);
+  ok('пустой импорт отклонён', impEmpty.status === 400);
+
+  const impBad = await req('/api/import', { method: 'POST', body: JSON.stringify({ format: 'telegram', content: '{нет json' }) }, u1.token);
+  ok('битый JSON понятной ошибкой', impBad.status === 400 && !!impBad.body.error);
+
   // ---------- Серверы ----------
   const srv = await req('/api/servers', { method: 'POST', body: JSON.stringify({ name: 'Тест-сервер', description: 'Проверка серверов', channel_type: 'announcement' }) }, u1.token);
   ok('сервер создан', srv.status === 200 && srv.body.name === 'Тест-сервер', JSON.stringify(srv.body?.error || ''));

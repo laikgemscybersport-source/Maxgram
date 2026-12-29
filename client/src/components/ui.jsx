@@ -1314,7 +1314,7 @@ export function ProfilePanel({ peer, statusText, isMe, onClose, onSave, onAvatar
 
 /* ==================== МОДАЛКА «НОВЫЙ ЧАТ» С ВКЛАДКАМИ ==================== */
 
-export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, onNewServer, onJoin, onJoinServer, discover, onClose, busyIds, onPhoneSearch, onUsernameSearch }) {
+export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, onNewServer, onImport, onJoin, onJoinServer, discover, onClose, busyIds, onPhoneSearch, onUsernameSearch }) {
   const [tab, setTab] = useState('private') // private | public
   const [q, setQ] = useState('')
   const [found, setFound] = useState(null)
@@ -1366,6 +1366,11 @@ export function NewChatModal({ users, onPick, onNewGroup, onNewChannel, onNewSer
               {onNewServer && (
                 <button className="new-group-btn wide" onClick={onNewServer}>
                   <IconServer width={20} height={20} /> Создать сервер
+                </button>
+              )}
+              {onImport && (
+                <button className="new-group-btn wide" onClick={onImport}>
+                  <IconForward width={20} height={20} /> Перенести из Telegram, WhatsApp, VK
                 </button>
               )}
               {onPhoneSearch && (
@@ -1968,6 +1973,175 @@ function ChannelTypePicker({ value, onChange }) {
         </button>
       ))}
     </div>
+  )
+}
+
+/* ==================== ПЕРЕНОС ИЗ ДРУГИХ МЕССЕНДЖЕРОВ ====================
+   Чужие каналы нельзя прочитать извне — у Telegram, WhatsApp, VK, OK и MAX
+   закрытые API. Поэтому переносим историю из официального экспорта, а
+   участников зовём ссылкой-приглашением, которую получаем сразу. */
+
+const IMPORT_SOURCES = [
+  { k: 'telegram', label: 'Telegram', hint: 'Экспорт из Telegram Desktop: «Экспорт истории чата» → JSON' },
+  { k: 'whatsapp', label: 'WhatsApp', hint: 'Экспорт чата: «Экспорт чата» → без медиа, получим messages.txt' },
+  { k: 'text', label: 'VK, OK, MAX и другие', hint: 'Список строк вида «Имя: текст» — вставьте или загрузите файл' },
+]
+
+export function ImportModal({ onClose, onImport }) {
+  const [format, setFormat] = useState('telegram')
+  const [kind, setKind] = useState('channel')
+  const [name, setName] = useState('')
+  const [desc, setDesc] = useState('')
+  const [pub, setPub] = useState(true)
+  const [handle, setHandle] = useState('')
+  const [content, setContent] = useState('')
+  const [fileName, setFileName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const fileRef = useRef(null)
+
+  const isChannel = kind === 'channel'
+  const valid = content.trim() && (!pub || handle.replace(/[^a-z0-9_]/g, '').length >= 4)
+
+  const pickFile = (file) => {
+    if (!file) return
+    setFileName(file.name)
+    // Telegram отдаёт JSON, WhatsApp — txt; читаем как текст и даём серверу
+    // разобрать, а при неудаче он подскажет, какой формат выбрать.
+    const reader = new FileReader()
+    reader.onload = () => setContent(String(reader.result || ''))
+    reader.onerror = () => setErr('Не удалось прочитать файл')
+    reader.readAsText(file)
+  }
+
+  const submit = async () => {
+    if (!valid || busy) return
+    setErr('')
+    setBusy(true)
+    try {
+      await onImport({
+        format,
+        kind,
+        name: name.trim(),
+        description: desc.trim(),
+        is_public: pub,
+        handle: pub ? handle : null,
+        content,
+      })
+    } catch (e) {
+      setErr(e.message || 'Не удалось перенести')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="backdrop" onClick={onClose} style={{ zIndex: 15 }} />
+      <div className="modal-card" style={{ zIndex: 16 }}>
+        <div className="modal-head">
+          <h2>Перенос из другого мессенджера</h2>
+          <button className="icon-btn" onClick={onClose}><IconClose /></button>
+        </div>
+        <div className="modal-body">
+          <div className="hint" style={{ marginBottom: 10 }}>
+            Каналы и группы Telegram, WhatsApp, VK, OK и MAX нельзя прочитать
+            извне — у них закрытые API. Загрузите официальный экспорт истории:
+            сообщество создастся у нас вместе с перепиской, а ссылку-приглашение
+            можно сразу разослать участникам старого чата.
+          </div>
+
+          <div className="field">
+            <label>Откуда переносим</label>
+            <div className="import-srcs">
+              {IMPORT_SOURCES.map((s) => (
+                <button
+                  key={s.k}
+                  type="button"
+                  className={`import-src ${format === s.k ? 'on' : ''}`}
+                  onClick={() => setFormat(s.k)}
+                >
+                  <span className="import-src-name">{s.label}</span>
+                  <span className="import-src-hint">{s.hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="two-btns">
+            <button className={`new-group-btn ${isChannel ? 'on' : ''}`} onClick={() => setKind('channel')}>
+              <IconMega width={18} height={18} /> Канал
+            </button>
+            <button className={`new-group-btn ${!isChannel ? 'on' : ''}`} onClick={() => setKind('group')}>
+              <IconUserPlus width={18} height={18} /> Группа
+            </button>
+          </div>
+
+          <div className="field">
+            <label>Название</label>
+            <input className="search-input" style={{ paddingLeft: 14 }} value={name} maxLength={40}
+              placeholder={isChannel ? 'Например: Мой канал' : 'Например: Моя группа'}
+              onChange={(e) => setName(e.target.value)} />
+            <div className="hint" style={{ marginTop: 4 }}>Пусто — возьмём название из файла</div>
+          </div>
+
+          <div className="field">
+            <label>Описание</label>
+            <input className="search-input" style={{ paddingLeft: 14 }} value={desc} maxLength={200}
+              placeholder="Необязательно" onChange={(e) => setDesc(e.target.value)} />
+          </div>
+
+          <button className="switch-row" onClick={() => setPub((v) => !v)}>
+            {pub ? <IconGlobe width={20} height={20} /> : <IconLock width={20} height={20} />}
+            <div>
+              <div className="name">{pub ? 'Публичный' : 'Частный'}</div>
+              <div className="hint">
+                {pub
+                  ? 'Участники старого чата смогут найти его и вступить'
+                  : 'Доступ только по ссылке-приглашению'}
+              </div>
+            </div>
+            <span className={`switch ${pub ? 'on' : ''}`} />
+          </button>
+          {pub && (
+            <div className="field">
+              <label>Публичный адрес *</label>
+              <div className="username-wrap">
+                <span>@</span>
+                <input className="search-input" value={handle} maxLength={32} placeholder="my_channel"
+                  onChange={(e) => setHandle(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase())} />
+              </div>
+            </div>
+          )}
+
+          <div className="field">
+            <label>История чата</label>
+            <button className="new-group-btn wide" onClick={() => fileRef.current?.click()}>
+              <IconDownload width={18} height={18} /> {fileName || 'Выбрать файл экспорта'}
+            </button>
+            <textarea
+              className="search-input"
+              style={{ paddingLeft: 14, resize: 'vertical', marginTop: 8 }}
+              rows={4}
+              value={content}
+              placeholder="…или вставьте текст сюда"
+              onChange={(e) => { setContent(e.target.value); setFileName('') }}
+            />
+            <div className="hint" style={{ marginTop: 4 }}>
+              До 3 МБ и 5000 сообщений. Файл никуда не уходит — разбор на вашем сервере.
+            </div>
+          </div>
+
+          <input ref={fileRef} type="file" accept=".json,.txt,application/json,text/plain" hidden
+            onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = '' }} />
+
+          {err && <div className="auth-error">{err}</div>}
+
+          <button className="auth-primary" disabled={!valid || busy} onClick={submit}>
+            <IconForward width={18} height={18} /> {busy ? 'Переносим…' : 'Перенести'}
+          </button>
+        </div>
+      </div>
+    </>
   )
 }
 

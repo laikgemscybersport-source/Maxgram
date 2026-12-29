@@ -163,6 +163,10 @@ export const api = {
 
   discover: (q) => request('/discover?q=' + encodeURIComponent(q || '')),
 
+  // ---------- Перенос из других мессенджеров ----------
+  // content — текст экспорта (JSON Telegram, чат WhatsApp или список «Имя: текст»).
+  importChat: (payload) => request('/import', { method: 'POST', body: JSON.stringify(payload) }),
+
   // ---------- Серверы (сообщества из каналов) ----------
   getServers: () => request('/servers'),
   getServer: (id) => request(`/servers/${id}`),
